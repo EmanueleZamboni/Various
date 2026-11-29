@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import crypto from 'node:crypto';
 import { db } from './db.js';
 import { readAttachment } from './attachmentText.js';
+import { certStatus } from './mail/certCheck.js';
 import { attachmentPath } from './mail/store.js';
 import { manager } from './mail/manager.js';
 import fs from 'node:fs';
@@ -205,13 +206,36 @@ const TOOLS: Tool[] = [
   {
     name: 'list_accounts',
     title: 'List mailboxes',
-    description: 'The email addresses connected to Postino, with their account_id and unread count.',
+    description: 'The email addresses connected to Postino, with their account_id, unread count, connection status, and the mail servers each uses with the state of their security certificate (valid until, issuer, trusted or the problem, e.g. CERT_HAS_EXPIRED; "checking" on the first call).',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: () => {
-      const rows = db.prepare('SELECT id, email, name FROM accounts ORDER BY sort_order, id').all() as { id: number; email: string; name: string }[];
+      const rows = db.prepare('SELECT id, email, name, imap_host, imap_port, imap_secure, smtp_host, smtp_port, smtp_secure, status, last_error FROM accounts ORDER BY sort_order, id').all() as {
+        id: number;
+        email: string;
+        name: string;
+        imap_host: string;
+        imap_port: number;
+        imap_secure: number;
+        smtp_host: string;
+        smtp_port: number;
+        smtp_secure: number;
+        status: string | null;
+        last_error: string | null;
+      }[];
       const unread = db.prepare("SELECT COUNT(*) AS n FROM threads WHERE account_id = ? AND unread_count > 0 AND roles LIKE '%,inbox,%'");
-      return { accounts: rows.map((a) => ({ account_id: String(a.id), email: a.email, name: a.name, unread_in_inbox: (unread.get(a.id) as { n: number }).n })) };
+      return {
+        accounts: rows.map((a) => ({
+          account_id: String(a.id),
+          email: a.email,
+          name: a.name,
+          unread_in_inbox: (unread.get(a.id) as { n: number }).n,
+          status: a.status || undefined,
+          last_error: a.last_error || undefined,
+          incoming_server: { host: a.imap_host, port: a.imap_port, certificate: certStatus(a.imap_host, a.imap_port, !!a.imap_secure, 'imap') },
+          outgoing_server: { host: a.smtp_host, port: a.smtp_port, certificate: certStatus(a.smtp_host, a.smtp_port, !!a.smtp_secure, 'smtp') },
+        })),
+      };
     },
   },
   {
