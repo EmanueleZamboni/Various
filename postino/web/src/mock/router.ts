@@ -644,7 +644,12 @@ on('GET', '/api/settings', () => json(settings));
 const deepMerge = (base: any, patch: any) => { for (const [k, v] of Object.entries(patch || {})) { if (v && typeof v === 'object' && !Array.isArray(v) && base[k] && typeof base[k] === 'object') deepMerge(base[k], v); else base[k] = v; } return base; };
 on('PUT', '/api/settings', ({ body }) => { deepMerge(settings, body); if (typeof body.smartInbox === 'boolean') settings.inbox.smart = body.smartInbox; settings.smartInbox = settings.inbox.smart; return json(settings); });
 const outbox: { id: string; accountId: string; to: string; cc: string; subject: string; text: string; sendAt: string; status: string; error: null; threadId: string | null; createdAt: string }[] = [];
-on('GET', '/api/outbox', () => json({ items: outbox.filter((o) => o.status === 'queued' && new Date(o.sendAt).getTime() > Date.now()) }));
+// A made-up reply that failed to send, to show where unsent mail appears.
+const failedMock = () => {
+  const t = threads.find((x) => x.messages.some((m) => /Preventivo video matrimonio/.test(m.subject)));
+  return t ? [{ id: 'f1', accountId: t.accountId, to: 'luca@example.com', cc: '', subject: 'Re: Preventivo video matrimonio', text: 'Ciao Luca, perfetto, ci vediamo martedì alle 18. A presto, Ema', sendAt: new Date(Date.now() - 3600_000).toISOString(), status: 'failed', error: 'certificate has expired', threadId: t.id, createdAt: new Date().toISOString() }] : [];
+};
+on('GET', '/api/outbox', () => json({ items: [...outbox.filter((o) => o.status === 'queued' && new Date(o.sendAt).getTime() > Date.now()), ...failedMock()] }));
 on('DELETE', '/api/outbox/:id', ({ params }) => { const i = outbox.findIndex((o) => o.id === params.id); if (i < 0) return fail(404, 'gone', 'Already sent.'); const o = outbox.splice(i, 1)[0]; const d = { id: nid('d'), accountId: o.accountId, to: o.to, cc: o.cc, bcc: '', subject: o.subject, text: o.text, inReplyTo: null, threadId: o.threadId, updatedAt: new Date().toISOString() }; drafts.unshift(d); return json({ ok: true, draft: d }); });
 on('POST', '/api/push/subscribe', () => empty());
 on('DELETE', '/api/push/subscribe', () => empty());

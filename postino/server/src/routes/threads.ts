@@ -45,8 +45,18 @@ function viewWhere(view: string, accountId: number | null, category: string | nu
   return { where: where.length ? 'WHERE ' + where.join(' AND ') : '', params };
 }
 
+/** Conversations holding something written but not sent: a draft, or an email waiting or failed in the outbox. */
 function draftThreadIds(): Set<number> {
-  return new Set((db.prepare('SELECT DISTINCT thread_id FROM drafts WHERE thread_id IS NOT NULL').all() as { thread_id: number }[]).map((r) => r.thread_id));
+  const ids = new Set((db.prepare('SELECT DISTINCT thread_id FROM drafts WHERE thread_id IS NOT NULL').all() as { thread_id: number }[]).map((r) => r.thread_id));
+  for (const r of db.prepare("SELECT payload FROM outbox WHERE status IN ('queued', 'failed')").all() as { payload: string }[]) {
+    try {
+      const t = (JSON.parse(r.payload) as { threadId?: number | null }).threadId;
+      if (t) ids.add(Number(t));
+    } catch {
+      // a malformed job
+    }
+  }
+  return ids;
 }
 
 export function listThreads(q: ListQuery) {

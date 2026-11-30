@@ -3,7 +3,7 @@ import { parseMailto } from '../util/mailto';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
-import { useSettings, useAccountMap, useMyEmails, useThread, useThreadActions } from '../api/hooks';
+import { useSettings, useAccountMap, useMyEmails, useThread, useThreadActions, useDrafts, useOutbox } from '../api/hooks';
 import type { Attachment, Message, ThreadSummary } from '../api/types';
 import { Icon } from '../icons';
 import { useNav } from '../nav';
@@ -313,6 +313,7 @@ export function Reader({ view }: { view: string }) {
               onThreadAct={(a) => { doAct(a); if (a === 'unread') nav.closeThread(); }}
             />
           ))}
+          <UnsentInThread threadId={thread.id} />
           {!isDraft && lastIncoming && (
             replyMode && replyFor ? (
               <ReplyBox
@@ -792,4 +793,70 @@ function agoText(iso: string): string {
   const d = Math.round(h / 24);
   if (d < 31) return ` (${d} day${d === 1 ? '' : 's'} ago)`;
   return '';
+}
+
+/**
+ * What was written in this conversation but has not gone out: drafts kept in Postino, and emails
+ * waiting to be sent or that failed. Shown at the end of the conversation, so it is clear which
+ * one was not sent and it can be finished from here.
+ */
+function UnsentInThread({ threadId }: { threadId: string }) {
+  const drafts = (useDrafts().data ?? []).filter((d) => d.threadId === threadId);
+  const outbox = (useOutbox().data?.items ?? []).filter((o) => o.threadId === threadId);
+  const qc = useQueryClient();
+  const ui = useUI();
+  if (!drafts.length && !outbox.length) return null;
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ['outbox'] });
+    qc.invalidateQueries({ queryKey: ['drafts'] });
+    qc.invalidateQueries({ queryKey: ['threads'] });
+  };
+  const editOutbox = async (id: string) => {
+    try {
+      const r = await api.outbox.cancel(id);
+      refresh();
+      ui.openCompose({ mode: 'new', draft: r.draft, accountId: r.draft.accountId });
+    } catch {
+      ui.toast({ text: 'Too late, it was already sent.', kind: 'error' });
+      refresh();
+    }
+  };
+  const removeDraft = async (id: string) => {
+    if (!window.confirm('Delete this draft?')) return;
+    await api.drafts.remove(id).catch(() => undefined);
+    refresh();
+  };
+  const preview = (t: string) => t.replace(/\s+/g, ' ').trim().slice(0, 140);
+  return (
+    <div className="unsent-list">
+      {outbox.map((o) => (
+        <div key={`o${o.id}`} className={`unsent-card${o.status === 'failed' ? ' failed' : ''}`}>
+          <div className="unsent-head">
+            <Icon name={o.status === 'failed' ? 'alert' : 'send'} size={16} />
+            <b>{o.status === 'failed' ? 'Not sent' : `Sends ${new Date(o.sendAt).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`}</b>
+            <span className="unsent-to">to {o.to}</span>
+          </div>
+          {o.status === 'failed' && o.error && <div className="unsent-error">{o.error}</div>}
+          <div className="unsent-text">{preview(o.text)}</div>
+          <div className="unsent-actions">
+            <button className="btn btn-primary btn-sm" onClick={() => void editOutbox(o.id)}>{o.status === 'failed' ? 'Open and send' : 'Edit'}</button>
+          </div>
+        </div>
+      ))}
+      {drafts.map((d) => (
+        <div key={`d${d.id}`} className="unsent-card">
+          <div className="unsent-head">
+            <Icon name="draft" size={16} />
+            <b>Draft, not sent</b>
+            {d.to && <span className="unsent-to">to {d.to}</span>}
+          </div>
+          <div className="unsent-text">{preview(d.text) || '(empty)'}</div>
+          <div className="unsent-actions">
+            <button className="btn btn-primary btn-sm" onClick={() => ui.openCompose({ mode: 'new', draft: d, accountId: d.accountId })}>Open and send</button>
+            <button className="btn btn-ghost btn-sm" onClick={() => void removeDraft(d.id)}>Delete</button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
 }

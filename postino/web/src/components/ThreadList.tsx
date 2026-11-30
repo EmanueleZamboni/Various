@@ -549,8 +549,10 @@ function GroupsRow({ lines, base, render, renderFull }: { lines: GroupSummary[];
   const fresh = lines.filter((g) => (g.unread ?? g.fresh) > 0);
   const newCount = fresh.reduce((n, g) => n + (g.unread ?? g.fresh), 0);
   const importantCount = lines.reduce((n, g) => n + (g.important ?? 0), 0);
-  const names = (fresh.length ? fresh : lines).map((g) => g.name);
-  const summary = names.slice(0, 4).join(', ') + (names.length > 4 ? ` +${names.length - 4}` : '');
+  // Only the groups with something to read are named (and counted); with everything read it
+  // just says so, so no number appears that could be taken for unread mail.
+  const names = fresh.map((g) => g.name);
+  const summary = names.length ? names.slice(0, 4).join(', ') + (names.length > 4 ? ` and ${names.length - 4} more` : '') : 'All read';
   // What is new in the groups shows right under this line as ordinary emails, until read.
   const preview = useQuery({
     queryKey: ['groupSummary', 'important', base.account ?? 'all'],
