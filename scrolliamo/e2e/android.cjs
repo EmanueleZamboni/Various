@@ -4,6 +4,7 @@ const { _android: android, chromium } = require('playwright')
 const { spawn } = require('child_process')
 const fs = require('fs')
 const path = require('path')
+const fakeScreen = require('./fake-screen.cjs')
 
 const PKG = 'app.scrolliamo'
 const APK = process.env.APK ? path.resolve(process.env.APK) : path.join(__dirname, '../android/app/build/outputs/apk/debug/app-debug.apk')
@@ -115,7 +116,7 @@ const frames = (page, sel) =>
   console.log('WebView:', (await sh('dumpsys webviewupdate | grep -i "current webview package"')) || 'unknown')
 
   // Finds a system dialog button by its text or id and taps it.
-  const tapSystem = async (patterns, timeout = 20000) => {
+  const tapSystem = async (patterns, timeout = 20000, optional = false) => {
     const t0 = Date.now()
     let lastTexts = []
     while (Date.now() - t0 < timeout) {
@@ -136,7 +137,7 @@ const frames = (page, sel) =>
       lastTexts = nodes.filter((n) => n.text).map((n) => n.text)
       await sleep(600)
     }
-    console.log('       (button not found; the screen shows:', lastTexts.slice(0, 25).join(' / ') || 'nothing readable', ')')
+    if (!optional) console.log('       (button not found; the screen shows:', lastTexts.slice(0, 25).join(' / ') || 'nothing readable', ')')
     return null
   }
   // A real finger tap on an element of the app (goes through Android's touch input, like a person).
@@ -149,8 +150,19 @@ const frames = (page, sel) =>
       return { x: b.left + b.width / 2, y: b.top + b.height / 2, vw: innerWidth, vh: innerHeight }
     }, sel)
     const scale = screenW / r.vw
-    const top = Math.max(0, Math.round(screenH - r.vh * scale)) > 200 ? 0 : Math.max(0, Math.round(screenH - r.vh * scale))
-    await sh(`input tap ${Math.round(r.x * scale)} ${Math.round(top + r.y * scale)}`)
+    // Where the web view starts on the screen: at the very top when the app draws behind the status bar.
+    if (webTop === null) webTop = r.vh * scale >= screenH - 4 ? 0 : await findWebTop()
+    await sh(`input tap ${Math.round(r.x * scale)} ${Math.round(webTop + r.y * scale)}`)
+  }
+  let webTop = null
+  const findWebTop = async () => {
+    await sh('rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; true')
+    const xml = await sh('cat /sdcard/ui.xml 2>/dev/null; true')
+    const m = /class="android\.webkit\.WebView"[^>]*bounds="\[\d+,(\d+)\]/.exec(xml)
+    const bar = /rame=\[0,0\]\[\d+,(\d+)\]/.exec(await sh('dumpsys window | grep -m1 -E "statusBars.*[Ff]rame="; true'))
+    const top = m ? +m[1] : bar ? +bar[1] : 0
+    console.log(`       web view starts ${top}px from the top (${m ? 'from the screen layout' : bar ? 'status bar height' : 'assumed'}; status bar ${bar ? bar[1] : '?'}px)`)
+    return top
   }
   const logShot = async (name, png) => {
     fs.writeFileSync(path.join(OUT, name + '.png'), png)
@@ -186,6 +198,7 @@ const frames = (page, sel) =>
     window.RTCPeerConnection.prototype = Real.prototype
     Object.setPrototypeOf(window.RTCPeerConnection, Real)
   })
+  await ctx.addInitScript(fakeScreen) // when the friend shares, it shares a moving fake "reels feed"
   const v = await ctx.newPage()
   v.on('console', (m) => (m.type() === 'error' || m.type() === 'warning') && console.log(`    [friend] ${m.type()}: ${m.text()}`))
   let page
@@ -347,7 +360,7 @@ const frames = (page, sel) =>
     await page.waitForSelector('#b-far', { timeout: 15000 })
     await phoneShot('a08-apart-invite')
     await tap('#far-yes')
-    const tapped = await tapSystem([/permission_allow_foreground_only_button/, /^while using the app$/i], 4000)
+    const tapped = await tapSystem([/permission_allow_foreground_only_button/, /^while using the app$/i], 4000, true)
     if (tapped) console.log('       permission dialog:', tapped)
     await until(async () => {
       const [sp, sv] = [await state(page), await state(v)]
@@ -386,6 +399,38 @@ const frames = (page, sel) =>
     await until(async () => (await state(page)).sharing === 'none' && (await state(v)).sharing === 'none', 'sharing stopped on both', 15000)
     const svc = await sh('dumpsys activity services app.scrolliamo | grep -c "isForeground=true"; true')
     if (svc !== '0') throw new Error('foreground service still running')
+  })
+
+  console.log('The phone as the one who watches')
+  await step("the friend shares instead: the phone shows the friend's screen and counts reels", async () => {
+    await sh(`am start -n ${PKG}/.MainActivity`)
+    await until(async () => !(await state(page)).pip, 'app back to full screen', 15000)
+    await sleep(1000)
+    await v.click('#share')
+    await until(async () => (await state(page)).sharing === 'peer' && (await state(v)).sharing === 'me', 'friend is the one sharing', 20000)
+    const f = await until(() => frames(page, '#screen-video'), 'video on the phone', 30000)
+    console.log('       phone receives', JSON.stringify(f))
+    await until(async () => (await state(page)).reels >= 1, 'a reel counted on the phone', 20000)
+    await sleep(500)
+    await phoneShot('a13-phone-watching')
+  })
+
+  await step('the friend passes the scroll: the phone asks permission and takes over', async () => {
+    await v.click('#pass')
+    const tapped = await tapSystem([/^android:id\/button1$/, /^(start|start now|share screen|share|start sharing|allow)$/i], 25000)
+    console.log('       system dialog button tapped:', tapped)
+    await until(async () => (await state(page)).sharing === 'me' && (await state(v)).sharing === 'peer', 'the phone is the one sharing', 25000)
+    const wiggle = setInterval(() => void sh('input swipe 500 1400 500 600 300').catch(() => {}), 900)
+    try {
+      await until(() => frames(v, '#screen-video'), 'video frames on friend', 30000)
+    } finally {
+      clearInterval(wiggle)
+    }
+    const swaps = (await friend(page)).swaps
+    if (swaps < 1) throw new Error('swap not counted')
+    await sleep(600)
+    await tap('#stop')
+    await until(async () => (await state(page)).sharing === 'none' && (await state(v)).sharing === 'none', 'sharing stopped on both', 15000)
   })
 
   console.log('\n--- app log (errors and our own lines) ---')
