@@ -1,5 +1,7 @@
 apply plugin: 'com.android.application'
 
+def ciRun = System.getenv("GITHUB_RUN_NUMBER") ?: "1"
+
 android {
     namespace = "app.scrolliamo"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +9,8 @@ android {
         applicationId "app.scrolliamo"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
-        versionName "0.1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        versionCode = ciRun.toInteger()
+        versionName = "0.1.${ciRun}"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
