@@ -1,0 +1,379 @@
+// End-to-end test: two simulated phones (A and B) go through the whole product.
+// Usage: npm run build && node e2e/run.cjs            (local relay)
+//        REAL_RELAYS=1 node e2e/run.cjs               (public relays, needs open internet)
+const { chromium } = require('playwright')
+const { spawn } = require('child_process')
+const fs = require('fs')
+const path = require('path')
+const startBroker = require('./broker.cjs')
+
+const OUT = path.join(__dirname, 'out')
+fs.mkdirSync(OUT, { recursive: true })
+const REAL = !!process.env.REAL_RELAYS
+const BASE = 'http://localhost:4173/'
+const query = (hash = '') =>
+  `${BASE}?e2e=true${REAL ? '' : '&brokers=' + encodeURIComponent(JSON.stringify(['ws://localhost:1884']))}${hash}`
+
+// Replaces real screen capture with an animated fake "reels feed" that swipes every ~2.5s.
+function fakeScreen() {
+  const W = 360
+  const H = 640
+  const make = (n) => {
+    const c = document.createElement('canvas')
+    c.width = W
+    c.height = H
+    const x = c.getContext('2d')
+    for (let r = 0; r < 8; r++)
+      for (let q = 0; q < 5; q++) {
+        x.fillStyle = `hsl(${(n * 67 + r * 37 + q * 71) % 360} 70% ${22 + ((r * 5 + q * 3 + n) % 6) * 11}%)`
+        x.fillRect((q * W) / 5, (r * H) / 8, W / 5, H / 8)
+      }
+    x.fillStyle = '#fff'
+    x.font = 'bold 120px sans-serif'
+    x.textAlign = 'center'
+    x.fillText('#' + n, W / 2, H / 2)
+    return c
+  }
+  navigator.mediaDevices.getDisplayMedia = async () => {
+    const canvas = document.createElement('canvas')
+    canvas.width = W
+    canvas.height = H
+    const ctx = canvas.getContext('2d')
+    let n = 1
+    let cur = make(1)
+    let next = make(2)
+    let slide = 0
+    let hold = 0
+    let last = performance.now()
+    const step = () => {
+      const now = performance.now()
+      const dt = now - last
+      last = now
+      if (slide > 0) {
+        slide = Math.min(1, slide + dt / 350)
+        ctx.drawImage(cur, 0, -slide * H)
+        ctx.drawImage(next, 0, H - slide * H)
+        if (slide >= 1) {
+          cur = next
+          n++
+          next = make(n + 1)
+          slide = 0
+          hold = 0
+        }
+      } else {
+        hold += dt
+        ctx.drawImage(cur, 0, 0)
+        ctx.fillStyle = 'rgba(255,255,255,.9)'
+        ctx.fillRect(20 + ((hold / 10) % 300), H - 40, 30, 10)
+        if (hold > 2200) slide = 0.001
+      }
+      setTimeout(step, 33)
+    }
+    step()
+    window.__fakeReel = () => n
+    return canvas.captureStream(30)
+  }
+}
+
+const results = []
+async function step(name, fn) {
+  const t0 = Date.now()
+  try {
+    await fn()
+    results.push({ name, ok: true })
+    console.log(`  ok   ${name} (${Date.now() - t0}ms)`)
+  } catch (e) {
+    results.push({ name, ok: false, err: String(e.message || e).split('\n')[0] })
+    console.log(`  FAIL ${name}: ${String(e.message || e).split('\n').slice(0, 3).join(' | ')}`)
+  }
+}
+const state = (page) => page.evaluate(() => {
+  const s = window.__scrl.useSession.getState()
+  return { status: s.status, sharing: s.sharing, mode: s.mode, secs: s.secs, reels: s.reels, syncs: s.syncs, peer: s.peer && s.peer.name, turn: s.turn, camOn: s.camOn, micOn: s.micOn, peerCam: s.peerCam, peerMic: s.peerMic, friendId: s.friendId, hasScreen: !!s.remoteScreen, hasCam: !!s.remoteCam }
+})
+const friends = (page) => page.evaluate(() => Object.values(window.__scrl.useStore.getState().friends))
+const until = async (fn, what, ms = 15000) => {
+  const t0 = Date.now()
+  let last
+  while (Date.now() - t0 < ms) {
+    try {
+      last = await fn()
+      if (last) return last
+    } catch (e) {
+      last = e.message
+    }
+    await new Promise((r) => setTimeout(r, 150))
+  }
+  throw new Error(`timeout waiting for ${what} (last: ${JSON.stringify(last)})`)
+}
+const playing = (page, sel) =>
+  page.evaluate(async (sel) => {
+    const v = document.querySelector(sel)
+    if (!v || !v.videoWidth) return false
+    const t = v.currentTime
+    await new Promise((r) => setTimeout(r, 400))
+    return v.currentTime > t ? `${v.videoWidth}x${v.videoHeight}` : false
+  }, sel)
+const shot = (page, name) => page.screenshot({ path: path.join(OUT, name + '.png') })
+// The viewer hides its controls after a few seconds; bring them back if needed.
+const showChrome = async (page) => {
+  await page.waitForTimeout(600)
+  if (!(await page.$('.chrome'))) {
+    await page.mouse.click(200, 300)
+    await page.waitForSelector('.chrome')
+    await page.waitForTimeout(350)
+  }
+}
+
+;(async () => {
+  const broker = REAL ? null : await startBroker(1884)
+  console.log('relay ready')
+  const preview = spawn('npx', ['vite', 'preview', '--port', '4173', '--strictPort'], { cwd: path.join(__dirname, '..'), stdio: 'ignore' })
+  await until(() => fetch(BASE).then((r) => r.ok).catch(() => false), 'preview server', 20000)
+
+  console.log('app served')
+  const browser = await chromium.launch({
+    args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'],
+  })
+  const mk = async (label, locale) => {
+    const ctx = await browser.newContext({ viewport: { width: 412, height: 892 }, deviceScaleFactor: 1, locale, permissions: ['camera', 'microphone'] })
+    await ctx.addInitScript(fakeScreen)
+    const page = await ctx.newPage()
+    page.on('console', (m) => (m.type() === 'error' || m.type() === 'warning' || process.env.VERBOSE) && console.log(`    [${label}] ${m.type()}: ${m.text()}`))
+    page.on('pageerror', (e) => console.log(`    [${label}] PAGEERROR: ${e.message}`))
+    return { ctx, page }
+  }
+  const A = await mk('A', 'it-IT')
+  const B = await mk('B', 'en-US')
+  const a = A.page
+  const b = B.page
+  let code = ''
+
+  console.log('Onboarding and invite')
+  await step('A: onboarding shows, pick a profile', async () => {
+    await a.goto(query())
+    await a.waitForSelector('#ob-go')
+    await a.fill('#name', 'Ema')
+    await shot(a, '01-onboarding')
+    await a.click('#ob-go')
+    await a.waitForSelector('#home')
+    await a.waitForTimeout(600)
+    await shot(a, '02-home-empty')
+  })
+  await step('A: invite creates a room with a code', async () => {
+    await a.click('#invite')
+    await a.waitForSelector('#code')
+    code = await a.getAttribute('#code', 'data-code')
+    if (!/^[A-Z2-9]{6}$/.test(code)) throw new Error('bad code ' + code)
+    await a.waitForTimeout(700)
+    await shot(a, '03-waiting-room')
+  })
+  await step('B: opens the invite link, one tap to join', async () => {
+    await b.goto(query('#/j/' + code))
+    await b.waitForSelector('#ob-go')
+    await b.fill('#name', 'Giulia')
+    await shot(b, '04-join-onboarding')
+    await b.click('#ob-go')
+    await b.waitForSelector('#session')
+  })
+  await step('A and B connect directly', async () => {
+    await until(async () => (await state(a)).status === 'connected' && (await state(b)).status === 'connected', 'both connected', 25000)
+    const sa = await state(a)
+    const sb = await state(b)
+    if (sa.peer !== 'Giulia' || sb.peer !== 'Ema') throw new Error(`names: ${sa.peer}/${sb.peer}`)
+    await a.waitForTimeout(900)
+    await shot(a, '05-together')
+  })
+  await step('both saved each other as friends with the same private key', async () => {
+    const fa = await until(async () => (await friends(a))[0], 'friend on A')
+    const fb = await until(async () => (await friends(b))[0], 'friend on B')
+    if (fa.pair !== fb.pair || fa.pair.length !== 64) throw new Error('pair mismatch')
+  })
+
+  console.log('Together mode: screen sharing')
+  await step('A shares the screen, B sees live video', async () => {
+    await a.click('#share')
+    await until(async () => (await state(a)).sharing === 'me', 'A sharing')
+    await until(async () => (await state(b)).sharing === 'peer', 'B viewing')
+    const dims = await until(() => playing(b, '#screen-video'), 'video playing on B', 20000)
+    console.log('       video on B:', dims)
+    await a.waitForTimeout(500)
+    await shot(a, '06-sharing')
+    await shot(b, '07-viewing')
+  })
+  await step('reactions fly on both phones', async () => {
+    await b.click('#rbar [data-emoji="😂"]')
+    await until(() => a.evaluate(() => document.querySelectorAll('.fx .p').length > 0), 'emoji on A')
+    await a.click('#rbar [data-emoji="🔥"]')
+    await until(() => b.evaluate(() => document.querySelectorAll('.fx .p').length > 0), 'emoji on B')
+  })
+  await step('same emoji at the same time = sync moment', async () => {
+    await a.waitForTimeout(3200)
+    await a.click('#rbar [data-emoji="❤️"]')
+    await b.click('#rbar [data-emoji="❤️"]')
+    await until(async () => (await state(a)).syncs === 1 && (await state(b)).syncs === 1, 'sync on both')
+    await b.waitForTimeout(350)
+    await shot(b, '08-sync')
+    await until(() => b.evaluate(() => !!document.querySelector('.trophy[data-ach="sync1"]')), 'sync trophy toast')
+    await shot(b, '09-trophy')
+  })
+  await step('double tap on the video sends a heart', async () => {
+    const before = (await friends(a))[0].reacts['❤️'] || 0
+    await b.mouse.dblclick(200, 400)
+    await until(async () => ((await friends(a))[0].reacts['❤️'] || 0) > before, 'heart counted on A')
+  })
+  await step('reels are counted on both phones', async () => {
+    await until(async () => (await state(b)).reels >= 2 && (await state(a)).reels >= 2, 'reels >= 2', 15000)
+    const real = await a.evaluate(() => window.__fakeReel())
+    const sb = await state(b)
+    console.log(`       detected ${sb.reels} of ~${real - 1} swipes`)
+    if (sb.reels > real + 1) throw new Error(`over-counting: ${sb.reels} vs ${real}`)
+  })
+
+  console.log('Passing the scroll')
+  await step('B asks for the scroll, A passes it, B becomes the sharer', async () => {
+    await showChrome(b)
+    await b.click('#my-turn')
+    await a.waitForSelector('#b-asked')
+    await shot(a, '10-turn-request')
+    await a.click('#turn-yes')
+    await b.waitForSelector('#b-offered')
+    await b.click('#turn-start')
+    await until(async () => (await state(b)).sharing === 'me' && (await state(a)).sharing === 'peer', 'roles swapped')
+    await until(() => playing(a, '#screen-video'), 'video playing on A', 20000)
+    const f = (await friends(a))[0]
+    if (f.swaps < 1) throw new Error('swap not counted')
+  })
+
+  console.log('Apart mode: camera and microphone')
+  await step('A switches to Apart, B is invited and accepts', async () => {
+    await showChrome(a)
+    await a.click('#mode-toggle')
+    await a.click('#mic')
+    await a.click('#cam')
+    await b.waitForSelector('#b-far')
+    await shot(b, '11-apart-invite')
+    await b.click('#far-yes')
+    await until(async () => {
+      const [sa, sb] = [await state(a), await state(b)]
+      return sa.camOn && sa.micOn && sb.camOn && sb.micOn && sa.peerCam && sb.peerCam && sa.peerMic && sb.peerMic
+    }, 'cam+mic on both')
+  })
+  await step('faces are live on both phones', async () => {
+    await until(() => playing(a, '#peer-cam video'), 'B face on A', 15000)
+    await until(() => playing(b, '#peer-cam video'), 'A face on B', 15000)
+    await until(() => playing(a, '#my-cam video'), 'own face on A')
+    await a.waitForTimeout(500)
+    await shot(a, '12-apart-viewing')
+    await shot(b, '13-apart-sharing')
+  })
+  await step('voice is flowing in both directions', async () => {
+    const level = (page) =>
+      page.evaluate(async () => {
+        const stream = window.__scrl.useSession.getState().remoteAudio
+        if (!stream) return 0
+        const ctx = new AudioContext()
+        const an = ctx.createAnalyser()
+        ctx.createMediaStreamSource(stream).connect(an)
+        const buf = new Uint8Array(an.fftSize)
+        let peak = 0
+        for (let i = 0; i < 12; i++) {
+          await new Promise((r) => setTimeout(r, 100))
+          an.getByteTimeDomainData(buf)
+          for (const v of buf) peak = Math.max(peak, Math.abs(v - 128))
+        }
+        await ctx.close()
+        return peak
+      })
+    await until(async () => (await level(a)) > 2, 'audio from B on A', 12000)
+    await until(async () => (await level(b)) > 2, 'audio from A on B', 12000)
+  })
+
+  console.log('Stats, streak and trophies')
+  await step('30 seconds together counts as a session and starts the streak', async () => {
+    await until(async () => (await state(a)).secs >= 31, '31s of scrolling', 45000)
+    const today = await a.evaluate(() => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` })
+    for (const page of [a, b]) {
+      const f = await until(async () => { const x = (await friends(page))[0]; return x.sessions === 1 && x.days.includes(today) && x.ach.first && x.far === 1 ? x : null }, 'session recorded')
+      if (f.secs < 25) throw new Error('seconds not saved: ' + f.secs)
+    }
+  })
+  await step('back to Together turns cameras off', async () => {
+    await showChrome(a)
+    await a.click('#mode-toggle')
+    await until(async () => { const [sa, sb] = [await state(a), await state(b)]; return sa.mode === 'near' && sb.mode === 'near' && !sa.camOn && !sb.camOn && !sb.micOn }, 'cams off')
+  })
+
+  console.log('Leaving, friends list, coming back')
+  await step('B stops and leaves, A goes back to waiting', async () => {
+    await b.click('#stop')
+    await until(async () => (await state(a)).sharing === 'none', 'A sees share stopped')
+    await b.click('#close')
+    await b.click('#leave-yes')
+    await b.waitForSelector('#home')
+    await until(async () => (await state(a)).status === 'waiting', 'A waiting')
+    await b.waitForTimeout(700)
+    await shot(b, '14-home-friend')
+  })
+  await step('friend stats sheet shows streak and trophies', async () => {
+    await b.click('[data-friend] .icon-btn')
+    await b.waitForSelector('.stat.hero')
+    await b.waitForTimeout(900)
+    await shot(b, '15-friend-stats')
+    const streak = await b.evaluate(() => document.querySelector('.stat.hero b').textContent.trim())
+    if (streak !== '1') throw new Error('streak shown: ' + streak)
+    await b.mouse.click(200, 40)
+    await b.waitForTimeout(500)
+  })
+  await step('A waits in the private room, B sees "waiting for you" on home', async () => {
+    await a.click('#close')
+    await a.waitForSelector('#home')
+    await a.click('[data-friend]')
+    await b.waitForSelector('.friend.waiting', { timeout: 15000 })
+    await b.waitForTimeout(500)
+    await shot(b, '16-home-waiting')
+  })
+  await step('one tap on the friend reconnects, streak and stats survive', async () => {
+    await b.click('[data-friend]', { force: true }) // the card pulses, so it never counts as "still"
+    await until(async () => (await state(a)).status === 'connected' && (await state(b)).status === 'connected', 'reconnected in private room', 25000)
+    const fa = (await friends(a))[0]
+    const fb = (await friends(b))[0]
+    if (fa.pair !== fb.pair) throw new Error('pair changed')
+    if (fa.reels !== fb.reels || fa.syncs !== fb.syncs) throw new Error(`stats diverged: ${fa.reels}/${fb.reels} ${fa.syncs}/${fb.syncs}`)
+  })
+  await step('B reloads the page mid-session, both recover on their own', async () => {
+    await a.click('#share')
+    await until(() => playing(b, '#screen-video'), 'video before reload', 20000)
+    await b.reload()
+    await b.waitForSelector('#home')
+    await b.waitForSelector('.friend.waiting', { timeout: 15000 })
+    await b.click('[data-friend]', { force: true })
+    await until(async () => (await state(b)).sharing === 'peer', 'B viewing again', 25000)
+    await until(() => playing(b, '#screen-video'), 'video after reload', 20000)
+  })
+  await step('a third person cannot enter a full room', async () => {
+    const C = await mk('C', 'en-US')
+    const fa = (await friends(a))[0]
+    await C.page.goto(query())
+    await C.page.click('#ob-go')
+    // Forge a join attempt on the same private room.
+    await C.page.evaluate((pair) => {
+      const { useStore, session } = window.__scrl
+      useStore.getState().upsertFriend({ id: 'x', name: 'X', emoji: '👻', color: 0, pair, addedAt: 0, lastAt: 0, days: [], secs: 0, reels: 0, sessions: 0, reacts: {}, syncs: 0, swaps: 0, far: 0, longest: 0, ach: {} })
+      void session.join({ kind: 'friend', friendId: 'x' })
+    }, fa.pair)
+    await until(async () => (await state(C.page)).status === 'full', 'C told the room is full')
+    if ((await state(a)).status !== 'connected') throw new Error('A was disturbed')
+    await C.ctx.close()
+  })
+
+  await browser.close()
+  preview.kill()
+  if (broker) await broker.close()
+  const failed = results.filter((r) => !r.ok)
+  console.log(`\n${results.length - failed.length}/${results.length} passed`)
+  process.exit(failed.length ? 1 : 0)
+})().catch((e) => {
+  console.error(e)
+  process.exit(2)
+})
