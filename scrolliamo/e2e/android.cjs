@@ -6,7 +6,7 @@ const fs = require('fs')
 const path = require('path')
 
 const PKG = 'app.scrolliamo'
-const APK = path.join(__dirname, '../android/app/build/outputs/apk/debug/app-debug.apk')
+const APK = process.env.APK ? path.resolve(process.env.APK) : path.join(__dirname, '../android/app/build/outputs/apk/debug/app-debug.apk')
 const BASE = 'http://localhost:4173/'
 const OUT = path.join(__dirname, 'out')
 fs.mkdirSync(OUT, { recursive: true })
@@ -49,6 +49,42 @@ const state = (page) =>
     return { status: s.status, sharing: s.sharing, mode: s.mode, secs: s.secs, reels: s.reels, pip: s.pip, camOn: s.camOn, micOn: s.micOn, peerCam: s.peerCam, peerMic: s.peerMic, farInvite: s.farInvite }
   })
 const friend = (page) => page.evaluate(() => Object.values(window.__scrl.useStore.getState().friends)[0])
+// What the friend's browser is receiving for the shared screen.
+const videoStats = (page) =>
+  page.evaluate(async () => {
+    const out = []
+    for (const pc of window.__pcs || []) {
+      if (pc.connectionState !== 'connected') continue
+      const st = await pc.getStats()
+      st.forEach((r) => {
+        if (r.type !== 'inbound-rtp' || r.kind !== 'video' || !r.framesDecoded || r.frameHeight < r.frameWidth * 1.5) return
+        out.push({
+          size: `${r.frameWidth}x${r.frameHeight}`,
+          fps: r.framesPerSecond,
+          MB: +(r.bytesReceived / 1e6).toFixed(2),
+          codec: (st.get(r.codecId) || {}).mimeType,
+          bufferMs: r.jitterBufferEmittedCount ? Math.round((1000 * r.jitterBufferDelay) / r.jitterBufferEmittedCount) : null,
+          dropped: r.framesDropped,
+        })
+      })
+    }
+    return out
+  })
+// Average brightness of the top part of the shared picture (used to time a visible change).
+const brightness = (page) =>
+  page.evaluate(() => {
+    const v = document.querySelector('#screen-video')
+    if (!v || !v.videoWidth) return null
+    const c = (window.__c ||= document.createElement('canvas'))
+    c.width = 16
+    c.height = 16
+    const g = c.getContext('2d', { willReadFrequently: true })
+    g.drawImage(v, 0, v.videoHeight * 0.08, v.videoWidth, v.videoHeight * 0.3, 0, 0, 16, 16)
+    const d = g.getImageData(0, 0, 16, 16).data
+    let sum = 0
+    for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2]
+    return Math.round(sum / (d.length / 4) / 3)
+  })
 // Is the <video> really receiving new pictures? (decoded frame counter goes up)
 const frames = (page, sel) =>
   page.evaluate(async (sel) => {
@@ -128,6 +164,17 @@ const frames = (page, sel) =>
     args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--disable-features=WebRtcHideLocalIpsWithMdns'],
   })
   const ctx = await browser.newContext({ viewport: { width: 412, height: 892 }, locale: 'en-US', permissions: ['camera', 'microphone'] })
+  await ctx.addInitScript(() => {
+    const Real = window.RTCPeerConnection
+    window.__pcs = []
+    window.RTCPeerConnection = function (...args) {
+      const pc = new Real(...args)
+      window.__pcs.push(pc)
+      return pc
+    }
+    window.RTCPeerConnection.prototype = Real.prototype
+    Object.setPrototypeOf(window.RTCPeerConnection, Real)
+  })
   const v = await ctx.newPage()
   v.on('console', (m) => (m.type() === 'error' || m.type() === 'warning') && console.log(`    [friend] ${m.type()}: ${m.text()}`))
   let page
@@ -215,6 +262,33 @@ const frames = (page, sel) =>
     } finally {
       clearInterval(wiggle)
     }
+  })
+
+  await step('friend really sees the other app (here: the phone home screen), with a short delay', async () => {
+    // Keep the picture moving for a while so quality can settle, then look at the numbers.
+    for (let i = 0; i < 8; i++) await sh(`input swipe ${i % 2 ? 200 : 800} 1200 ${i % 2 ? 800 : 200} 1200 200`)
+    console.log('       video after ~10s of motion:', JSON.stringify(await videoStats(v)))
+    await logShot('a07b-friend-sees-home', await v.screenshot())
+    const home = await brightness(v)
+    // Flip to a visibly different screen and time how long the friend waits to see it.
+    const t0 = Date.now()
+    await sh(`am start -n ${PKG}/.MainActivity`)
+    const t1 = Date.now()
+    let seen = null
+    while (Date.now() - t1 < 15000) {
+      const b = await brightness(v)
+      if (b !== null && Math.abs(b - home) > 25) {
+        seen = Date.now()
+        break
+      }
+      await sleep(40)
+    }
+    console.log(`       brightness home=${home}; switch command took ${t1 - t0}ms; friend saw the change ${seen ? seen - t1 : 'never'}ms after it`)
+    await sleep(800)
+    await sh('input keyevent KEYCODE_HOME')
+    await sleep(1500)
+    if (!seen) throw new Error('the friend never saw the screen change')
+    if (seen - t1 > 6000) throw new Error('delay too long')
   })
 
   await step('while in background, the phone still gets reactions and counts time', async () => {

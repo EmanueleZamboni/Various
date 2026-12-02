@@ -9,13 +9,13 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: write
+defaults:
+  run:
+    working-directory: scrolliamo
 jobs:
   web:
     name: Web app + two-phone test
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: scrolliamo
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -38,12 +38,9 @@ jobs:
           name: web-screenshots
           path: scrolliamo/e2e/out
 
-  android:
-    name: Android app + emulator test
+  build:
+    name: Android app build
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: scrolliamo
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -62,37 +59,53 @@ jobs:
           VITE_APP_VERSION: 0.1.${{ github.run_number }}
       - run: npx cap sync android
       - name: Build APKs
-        id: build
         working-directory: scrolliamo/android
         run: ./gradlew --no-daemon assembleRelease assembleDebug
       - run: |
-          cp android/app/build/outputs/apk/release/app-release.apk scrolliamo.apk
-          ls -la scrolliamo.apk android/app/build/outputs/apk/debug/
+          mkdir apks
+          cp android/app/build/outputs/apk/release/app-release.apk apks/scrolliamo.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk apks/app-debug.apk
+          ls -la apks
       - uses: actions/upload-artifact@v4
         with:
-          name: scrolliamo-apk
-          path: scrolliamo/scrolliamo.apk
-      - name: Publish the installable APK (stable download link)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          NOTES="Scrolliamo for Android, build 0.1.${{ github.run_number }}. Download scrolliamo.apk on your phone and open it to install."
-          if gh release view scrolliamo >/dev/null 2>&1; then
-            gh release upload scrolliamo scrolliamo.apk --clobber
-            gh release edit scrolliamo --notes "$NOTES"
-          else
-            gh release create scrolliamo scrolliamo.apk --target "$GITHUB_SHA" --title "Scrolliamo (Android app)" --notes "$NOTES" --latest=false
-          fi
+          name: apks
+          path: scrolliamo/apks
+
+  emulator:
+    name: Real app in an Android ${{ matrix.api }} emulator
+    needs: build
+    runs-on: ubuntu-latest
+    # Android 14 is the reference. The newer system is extra information and may not block a release.
+    continue-on-error: ${{ matrix.api != 34 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [34, 36]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: scrolliamo/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/download-artifact@v4
+        with:
+          name: apks
+          path: scrolliamo/apks
       - name: Enable KVM for the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - run: npm i --no-save playwright && npx playwright install --with-deps chromium
-      - name: Real app in an emulator shares its screen with a browser
+      - name: The app shares its screen with a browser
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          APK: apks/app-debug.apk
         with:
-          api-level: 34
+          api-level: ${{ matrix.api }}
           arch: x86_64
           target: google_apis
           profile: pixel_6
@@ -106,5 +119,27 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: android-screenshots
+          name: android-${{ matrix.api }}-screenshots
           path: scrolliamo/e2e/out
+
+  publish:
+    name: Publish the installable APK
+    needs: [web, build, emulator]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: apks
+          path: scrolliamo/apks
+      - name: Upload to the stable download link
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="Scrolliamo for Android, build 0.1.${{ github.run_number }}. Download scrolliamo.apk on your phone and open it to install."
+          if gh release view scrolliamo >/dev/null 2>&1; then
+            gh release upload scrolliamo apks/scrolliamo.apk --clobber
+            gh release edit scrolliamo --notes "$NOTES"
+          else
+            gh release create scrolliamo apks/scrolliamo.apk --target "$GITHUB_SHA" --title "Scrolliamo (Android app)" --notes "$NOTES" --latest=false
+          fi

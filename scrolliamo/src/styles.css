@@ -14,8 +14,9 @@
   --grad: linear-gradient(135deg, #ff4d8d 0%, #ff8a3d 55%, #ffc93d 100%);
   --grad-cool: linear-gradient(135deg, #8b5cf6 0%, #ec4899 100%);
   --radius: 28px;
-  --sat: env(safe-area-inset-top, 0px);
-  --sab: env(safe-area-inset-bottom, 0px);
+  /* The Android shell reports the bars either through env() or through its own variables. */
+  --sat: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
+  --sab: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px));
   color-scheme: dark;
 }
 

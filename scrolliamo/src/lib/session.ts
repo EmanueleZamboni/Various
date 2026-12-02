@@ -81,6 +81,8 @@ type Link = {
   pc: RTCPeerConnection
   dc: RTCDataChannel | null
   alive: boolean
+  /** Which room this peer was found in: connection details go back the same way. */
+  via: string
   remoteSet: boolean
   pendingIce: RTCIceCandidateInit[]
   nonce: string
@@ -96,6 +98,10 @@ let generation = 0
 let myPeerId = ''
 let secret = ''
 let unsub: (() => void) | null = null
+// A room opened with a code also listens on the private room of the two friends once they know
+// each other, so coming back with one tap on the friend's card finds whoever stayed inside.
+let pairSecret = ''
+let pairUnsub: (() => void) | null = null
 let helloTimer: ReturnType<typeof setInterval> | null = null
 let tickTimer: ReturnType<typeof setInterval> | null = null
 let orphanTimer: ReturnType<typeof setTimeout> | null = null
@@ -142,7 +148,8 @@ export async function join(room: RoomRef) {
     secret = 'code:' + room.code
   }
   set({ ...initial, room, status: 'waiting', expected, friendId: room.kind === 'friend' ? room.friendId : null })
-  const off = await bus.subscribe(secret, onBus)
+  const mine = secret
+  const off = await bus.subscribe(mine, (m) => onBus(m, mine))
   if (gen !== generation) return off()
   unsub = off
   startHello()
@@ -152,7 +159,7 @@ export async function join(room: RoomRef) {
 export async function leave() {
   generation++
   if (link?.alive) send({ t: 'bye' })
-  if (secret && unsub) void bus.publish(secret, { t: 'bye', from: myPeerId })
+  if (unsub) for (const r of rooms()) void bus.publish(r, { t: 'bye', from: myPeerId })
   stopHello()
   if (tickTimer) clearInterval(tickTimer)
   tickTimer = null
@@ -161,7 +168,10 @@ export async function leave() {
   stopLocalMedia()
   unsub?.()
   unsub = null
+  pairUnsub?.()
+  pairUnsub = null
   secret = ''
+  pairSecret = ''
   earlyIce.clear()
   farCounted = false
   recentReacts = []
@@ -182,8 +192,21 @@ function stopHello() {
   if (helloTimer) clearInterval(helloTimer)
   helloTimer = null
 }
+const rooms = () => (pairSecret && pairSecret !== secret ? [secret, pairSecret] : [secret])
 const sendHello = (re = false) =>
-  bus.publish(secret, { t: 'hello', from: myPeerId, u: meUser(), cs: canShareScreen, re })
+  Promise.all(rooms().map((r) => bus.publish(r, { t: 'hello', from: myPeerId, u: meUser(), cs: canShareScreen, re })))
+
+async function alsoListenOnPair(pair: string) {
+  const room = 'pair:' + pair
+  if (get().room?.kind !== 'code' || pairSecret === room) return
+  pairUnsub?.()
+  pairUnsub = null
+  pairSecret = room
+  const gen = generation
+  const off = await bus.subscribe(room, (m) => onBus(m, room))
+  if (gen !== generation || pairSecret !== room) return off()
+  pairUnsub = off
+}
 
 // As soon as a relay comes online, announce ourselves instead of waiting for the next tick.
 bus.useBus.subscribe((s, prev) => {
@@ -192,20 +215,20 @@ bus.useBus.subscribe((s, prev) => {
 
 // ───────────────────────── finding each other (via relays) ─────────────────────────
 
-function onBus(m: bus.BusMsg) {
+function onBus(m: bus.BusMsg, via: string) {
   if (m.from === myPeerId) return
-  if (m.t === 'hello') onHello(m as any)
-  else if (m.t === 'sig' && m.to === myPeerId) void onSig(m as any)
+  if (m.t === 'hello') onHello(m as any, via)
+  else if (m.t === 'sig' && m.to === myPeerId) void onSig(m as any, via)
   else if (m.t === 'bye' && link?.peerId === m.from) peerLeft()
   else if (m.t === 'full' && m.to === myPeerId && !link?.alive) set({ status: 'full' })
 }
 
-function onHello(m: { from: string; u: PeerUser; cs: boolean; re?: boolean }) {
+function onHello(m: { from: string; u: PeerUser; cs: boolean; re?: boolean }, via: string) {
   const s = get()
   if (link && link.peerId !== m.from) {
     const samePerson = s.peer?.id === m.u.id
     if (link.alive && !samePerson) {
-      void bus.publish(secret, { t: 'full', from: myPeerId, to: m.from })
+      void bus.publish(via, { t: 'full', from: myPeerId, to: m.from })
       return
     }
     dropLink(true) // same person came back with a fresh session (or the old attempt is dead)
@@ -216,15 +239,16 @@ function onHello(m: { from: string; u: PeerUser; cs: boolean; re?: boolean }) {
   }
   set({ peer: { peerId: m.from, ...m.u, canShare: m.cs } })
   // Exactly one side makes the call, chosen by comparing ids so both agree without talking.
-  if (myPeerId < m.from) void startOffer(m.from)
+  if (myPeerId < m.from) void startOffer(m.from, via)
   else if (!m.re) void sendHello(true)
 }
 
-function newLink(peerId: string, cid: string): Link {
+function newLink(peerId: string, cid: string, via: string): Link {
   const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS })
   const l: Link = {
     peerId,
     cid,
+    via,
     pc,
     dc: null,
     alive: false,
@@ -268,10 +292,10 @@ function newLink(peerId: string, cid: string): Link {
 }
 
 const sendSig = (l: Link, k: 'offer' | 'answer' | 'ice', d: unknown) =>
-  bus.publish(secret, { t: 'sig', from: myPeerId, to: l.peerId, cid: l.cid, k, d })
+  bus.publish(l.via, { t: 'sig', from: myPeerId, to: l.peerId, cid: l.cid, k, d })
 
-async function startOffer(peerId: string) {
-  const l = newLink(peerId, uid(4))
+async function startOffer(peerId: string, via: string) {
+  const l = newLink(peerId, uid(4), via)
   wireDc(l, l.pc.createDataChannel('app'))
   // Audio and video slots exist from the start, so turning cam/mic on later needs no renegotiation.
   l.audioTx = l.pc.addTransceiver('audio', { direction: 'sendrecv' })
@@ -286,7 +310,7 @@ async function startOffer(peerId: string) {
   }
 }
 
-async function onSig(m: { from: string; cid: string; k: string; d: any }) {
+async function onSig(m: { from: string; cid: string; k: string; d: any }, via: string) {
   if (m.k === 'ice') {
     if (link && link.cid === m.cid) {
       if (link.remoteSet) await link.pc.addIceCandidate(m.d).catch(() => {})
@@ -320,7 +344,7 @@ async function onSig(m: { from: string; cid: string; k: string; d: any }) {
       dropLink(false)
     }
     if (m.d.u) set({ peer: { peerId: m.from, ...m.d.u, canShare: !!m.d.cs } })
-    const l = newLink(m.from, m.cid)
+    const l = newLink(m.from, m.cid, via)
     l.pc.ondatachannel = (e) => wireDc(l, e.channel)
     try {
       await l.pc.setRemoteDescription({ type: 'offer', sdp: m.d.sdp })
@@ -544,6 +568,7 @@ async function onHi(l: Link, m: Data) {
     lastAt: Date.now(),
   }
   store.upsertFriend(friend)
+  void alsoListenOnPair(pair)
   if (!existing) emit('toast', { emoji: '🫶', text: t('toast.friendAdded', { name: u.name }) })
 
   const s = get()

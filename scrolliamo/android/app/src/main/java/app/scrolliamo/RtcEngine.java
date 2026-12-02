@@ -246,6 +246,8 @@ final class RtcEngine {
             }
             peers.put(peerId, peer);
             peer.sender = peer.pc.addTrack(track, Collections.singletonList("screen"));
+            // Start sharp instead of ramping up from a blurry picture; the estimator still adapts down.
+            peer.pc.setBitrate(300_000, Math.min(1_500_000, maxBitrate), maxBitrate);
             peer.pc.createOffer(
                 new Sdp() {
                     @Override

@@ -315,6 +315,18 @@ const showChrome = async (page) => {
     await b.waitForTimeout(700)
     await shot(b, '14-home-friend')
   })
+  await step('A stayed in the room opened with the code: B sees "waiting for you" and one tap brings B back', async () => {
+    await b.waitForSelector('.friend.waiting', { timeout: 15000 })
+    await b.click('[data-friend]', { force: true })
+    await until(async () => (await state(a)).status === 'connected' && (await state(b)).status === 'connected', 'back together', 25000)
+    await b.click('#close')
+    await b.click('#leave-yes')
+    await b.waitForSelector('#home')
+    await until(async () => (await state(a)).status === 'waiting', 'A waiting again')
+    await a.click('#close')
+    await a.waitForSelector('#home')
+    await b.waitForSelector('.friend:not(.waiting)', { timeout: 15000 })
+  })
   await step('friend stats sheet shows streak and trophies', async () => {
     await b.click('[data-friend] .icon-btn')
     await b.waitForSelector('.stat.hero')
@@ -326,8 +338,6 @@ const showChrome = async (page) => {
     await b.waitForTimeout(500)
   })
   await step('A waits in the private room, B sees "waiting for you" on home', async () => {
-    await a.click('#close')
-    await a.waitForSelector('#home')
     await a.click('[data-friend]')
     await b.waitForSelector('.friend.waiting', { timeout: 15000 })
     await b.waitForTimeout(500)
