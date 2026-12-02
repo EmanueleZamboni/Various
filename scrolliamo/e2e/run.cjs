@@ -341,15 +341,23 @@ const showChrome = async (page) => {
     if (fa.pair !== fb.pair) throw new Error('pair changed')
     if (fa.reels !== fb.reels || fa.syncs !== fb.syncs) throw new Error(`stats diverged: ${fa.reels}/${fb.reels} ${fa.syncs}/${fb.syncs}`)
   })
-  await step('B reloads the page mid-session, both recover on their own', async () => {
+  await step('B drops without warning mid-session, comes back, and the video resumes by itself', async () => {
     await a.click('#share')
-    await until(() => playing(b, '#screen-video'), 'video before reload', 20000)
-    await b.reload()
-    await b.waitForSelector('#home')
-    await b.waitForSelector('.friend.waiting', { timeout: 15000 })
-    await b.click('[data-friend]', { force: true })
-    await until(async () => (await state(b)).sharing === 'peer', 'B viewing again', 25000)
-    await until(() => playing(b, '#screen-video'), 'video after reload', 20000)
+    await until(() => playing(b, '#screen-video'), 'video before the drop', 20000)
+    // Go away with no goodbye (messages muted first): like a phone losing signal.
+    await b.evaluate(() => {
+      RTCDataChannel.prototype.send = () => {}
+      WebSocket.prototype.send = () => {}
+    })
+    await b.close()
+    const b2 = await B.ctx.newPage()
+    await b2.goto(query())
+    await b2.waitForSelector('#home')
+    await until(async () => (await state(a)).status === 'waiting' && (await state(a)).sharing === 'me', 'A noticed the drop and kept sharing', 45000)
+    await b2.waitForSelector('.friend.waiting', { timeout: 15000 })
+    await b2.click('[data-friend]', { force: true })
+    await until(async () => (await state(b2)).sharing === 'peer', 'B viewing again', 25000)
+    await until(() => playing(b2, '#screen-video'), 'video after coming back', 20000)
   })
   await step('a third person cannot enter a full room', async () => {
     const C = await mk('C', 'en-US')

@@ -7,8 +7,39 @@ on:
 concurrency:
   group: scrolliamo-${{ github.ref }}
   cancel-in-progress: true
+permissions:
+  contents: write
 jobs:
+  web:
+    name: Web app + two-phone test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: scrolliamo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: scrolliamo/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm i --no-save playwright && npx playwright install --with-deps chromium
+      - name: Two simulated phones, local relay
+        run: node e2e/run.cjs
+      - name: Public relays reachable
+        run: node e2e/relays.cjs
+      - name: Two simulated phones, public relays
+        run: REAL_RELAYS=1 node e2e/run.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-screenshots
+          path: scrolliamo/e2e/out
+
   android:
+    name: Android app + emulator test
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -27,12 +58,53 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: npm ci
       - run: npm run build
+        env:
+          VITE_APP_VERSION: 0.1.${{ github.run_number }}
       - run: npx cap sync android
       - name: Build APKs
+        id: build
         working-directory: scrolliamo/android
         run: ./gradlew --no-daemon assembleRelease assembleDebug
-      - run: find android/app/build/outputs -name "*.apk" -exec ls -la {} \;
+      - run: |
+          cp android/app/build/outputs/apk/release/app-release.apk scrolliamo.apk
+          ls -la scrolliamo.apk android/app/build/outputs/apk/debug/
       - uses: actions/upload-artifact@v4
         with:
           name: scrolliamo-apk
-          path: scrolliamo/android/app/build/outputs/apk/**/*.apk
+          path: scrolliamo/scrolliamo.apk
+      - name: Publish the installable APK (stable download link)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="Scrolliamo for Android, build 0.1.${{ github.run_number }}. Download scrolliamo.apk on your phone and open it to install."
+          if gh release view scrolliamo >/dev/null 2>&1; then
+            gh release upload scrolliamo scrolliamo.apk --clobber
+            gh release edit scrolliamo --notes "$NOTES"
+          else
+            gh release create scrolliamo scrolliamo.apk --target "$GITHUB_SHA" --title "Scrolliamo (Android app)" --notes "$NOTES" --latest=false
+          fi
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: npm i --no-save playwright && npx playwright install --with-deps chromium
+      - name: Real app in an emulator shares its screen with a browser
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back emulated -camera-front emulated
+          disable-animations: false
+          working-directory: scrolliamo
+          script: node e2e/android.cjs
+      - name: Screenshots as text (for remote review)
+        if: always()
+        run: node e2e/shots-to-log.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-screenshots
+          path: scrolliamo/e2e/out

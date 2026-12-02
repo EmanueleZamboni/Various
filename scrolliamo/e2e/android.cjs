@@ -1,0 +1,281 @@
+// Real-device test: the Android app runs in an emulator and shares its screen,
+// a desktop browser plays the friend. Runs in CI (needs adb + an emulator + open internet).
+const { _android: android, chromium } = require('playwright')
+const { spawn } = require('child_process')
+const fs = require('fs')
+const path = require('path')
+
+const PKG = 'app.scrolliamo'
+const APK = path.join(__dirname, '../android/app/build/outputs/apk/debug/app-debug.apk')
+const BASE = 'http://localhost:4173/'
+const OUT = path.join(__dirname, 'out')
+fs.mkdirSync(OUT, { recursive: true })
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+const results = []
+let fatal = false
+async function step(name, fn, { critical = false } = {}) {
+  if (fatal) return void results.push({ name, ok: false, err: 'skipped' })
+  const t0 = Date.now()
+  try {
+    await fn()
+    results.push({ name, ok: true })
+    console.log(`  ok   ${name} (${Date.now() - t0}ms)`)
+  } catch (e) {
+    results.push({ name, ok: false })
+    console.log(`  FAIL ${name}: ${String(e.message || e).split('\n').slice(0, 4).join(' | ')}`)
+    if (critical) fatal = true
+  }
+}
+const until = async (fn, what, ms = 20000) => {
+  const t0 = Date.now()
+  let last
+  while (Date.now() - t0 < ms) {
+    try {
+      last = await fn()
+      if (last) return last
+    } catch (e) {
+      last = e.message
+    }
+    await sleep(250)
+  }
+  throw new Error(`timeout waiting for ${what} (last: ${JSON.stringify(last)})`)
+}
+const state = (page) =>
+  page.evaluate(() => {
+    const s = window.__scrl.useSession.getState()
+    return { status: s.status, sharing: s.sharing, mode: s.mode, secs: s.secs, reels: s.reels, pip: s.pip, camOn: s.camOn, micOn: s.micOn, peerCam: s.peerCam, peerMic: s.peerMic, farInvite: s.farInvite }
+  })
+const friend = (page) => page.evaluate(() => Object.values(window.__scrl.useStore.getState().friends)[0])
+// Is the <video> really receiving new pictures? (decoded frame counter goes up)
+const frames = (page, sel) =>
+  page.evaluate(async (sel) => {
+    const v = document.querySelector(sel)
+    if (!v || !v.videoWidth) return false
+    const n = () => (v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality().totalVideoFrames : v.webkitDecodedFrameCount || 0)
+    const a = n()
+    await new Promise((r) => setTimeout(r, 1500))
+    const b = n()
+    return b > a ? { size: `${v.videoWidth}x${v.videoHeight}`, fps: Math.round((b - a) / 1.5) } : false
+  }, sel)
+
+;(async () => {
+  const [device] = await android.devices()
+  if (!device) throw new Error('no Android device/emulator found')
+  const sh = async (cmd) => (await device.shell(cmd)).toString().trim()
+  console.log('Device:', device.model(), 'Android', await sh('getprop ro.build.version.release'), 'API', await sh('getprop ro.build.version.sdk'))
+  console.log('WebView:', (await sh('dumpsys webviewupdate | grep -i "current webview package"')) || 'unknown')
+
+  // Finds a system dialog button by its text or id and taps it.
+  const tapSystem = async (patterns, timeout = 20000) => {
+    const t0 = Date.now()
+    while (Date.now() - t0 < timeout) {
+      await sh('uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; true')
+      const xml = await sh('cat /sdcard/ui.xml 2>/dev/null; true')
+      const nodes = [...xml.matchAll(/<node [^>]*>/g)].map((m) => ({
+        text: /text="([^"]*)"/.exec(m[0])?.[1] ?? '',
+        id: /resource-id="([^"]*)"/.exec(m[0])?.[1] ?? '',
+        pkg: /package="([^"]*)"/.exec(m[0])?.[1] ?? '',
+        bounds: /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(m[0])?.slice(1).map(Number),
+      }))
+      const hit = nodes.find((n) => n.pkg !== PKG && n.bounds && patterns.some((p) => p.test(n.text) || p.test(n.id)))
+      if (hit) {
+        const [x1, y1, x2, y2] = hit.bounds
+        await sh(`input tap ${Math.round((x1 + x2) / 2)} ${Math.round((y1 + y2) / 2)}`)
+        return hit.text || hit.id
+      }
+      const texts = nodes.filter((n) => n.pkg !== PKG && n.text).map((n) => n.text)
+      if (texts.length && process.env.VERBOSE) console.log('       (system UI shows:', texts.slice(0, 12).join(' / '), ')')
+      await sleep(600)
+    }
+    return null
+  }
+  const logShot = async (name, png) => {
+    fs.writeFileSync(path.join(OUT, name + '.png'), png)
+  }
+  const phoneShot = async (name) => logShot(name, await device.screenshot())
+
+  const preview = spawn('npx', ['vite', 'preview', '--port', '4173', '--strictPort'], { cwd: path.join(__dirname, '..'), stdio: 'ignore' })
+  await until(() => fetch(BASE).then((r) => r.ok).catch(() => false), 'preview server', 30000)
+
+  await sh(`am force-stop ${PKG}`)
+  await device.installApk(fs.readFileSync(APK))
+  for (const p of ['POST_NOTIFICATIONS', 'CAMERA', 'RECORD_AUDIO']) await sh(`pm grant ${PKG} android.permission.${p}; true`)
+  await sh('logcat -c; true')
+  await sh(`am start -n ${PKG}/.MainActivity`)
+
+  const browser = await chromium.launch({
+    args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--disable-features=WebRtcHideLocalIpsWithMdns'],
+  })
+  const ctx = await browser.newContext({ viewport: { width: 412, height: 892 }, locale: 'en-US', permissions: ['camera', 'microphone'] })
+  const v = await ctx.newPage()
+  v.on('console', (m) => (m.type() === 'error' || m.type() === 'warning') && console.log(`    [friend] ${m.type()}: ${m.text()}`))
+  let page
+  let code
+
+  console.log('App start')
+  await step('the app opens and shows onboarding', async () => {
+    const webview = await device.webView({ pkg: PKG }, { timeout: 60000 })
+    page = await webview.page()
+    page.on('console', (m) => (m.type() === 'error' || m.type() === 'warning') && console.log(`    [phone] ${m.type()}: ${m.text()}`))
+    page.on('pageerror', (e) => console.log(`    [phone] PAGEERROR: ${e.message}`))
+    await page.waitForSelector('#ob-go', { timeout: 30000 })
+    await page.evaluate(() => localStorage.setItem('scrl.e2e', 'true'))
+    await page.reload()
+    await page.waitForSelector('#ob-go', { timeout: 30000 })
+    console.log('       user agent:', await page.evaluate(() => navigator.userAgent))
+    await sleep(800)
+    await phoneShot('a01-onboarding')
+    await page.fill('#name', 'Pixel')
+    await page.click('#ob-go')
+    await page.waitForSelector('#home')
+    await sleep(600)
+    await phoneShot('a02-home')
+  }, { critical: true })
+
+  await step('invite from the phone, friend joins from a browser link (public relays)', async () => {
+    await page.click('#invite')
+    await page.waitForSelector('#code')
+    code = await page.getAttribute('#code', 'data-code')
+    await sleep(700)
+    await phoneShot('a03-invite')
+    await v.goto(`${BASE}?e2e=true#/j/${code}`)
+    await v.waitForSelector('#ob-go')
+    await v.fill('#name', 'Friend')
+    await v.click('#ob-go')
+    await until(async () => (await state(page)).status === 'connected' && (await state(v)).status === 'connected', 'phone and friend connected', 40000)
+    await sleep(800)
+    await phoneShot('a04-together')
+  }, { critical: true })
+
+  console.log('Screen sharing from the phone')
+  await step('phone starts sharing (system permission dialog accepted)', async () => {
+    await page.click('#share')
+    const tapped = await tapSystem([/^android:id\/button1$/, /^(start|start now|share screen|share|start sharing|allow)$/i], 25000)
+    console.log('       system dialog button tapped:', tapped)
+    await until(async () => (await state(page)).sharing === 'me', 'phone sharing', 20000)
+    console.log('       foreground service:', (await sh('dumpsys activity services app.scrolliamo | grep -E "isForeground|foregroundServiceType|types=" | head -3')).replace(/\s+/g, ' '))
+  }, { critical: true })
+
+  await step('friend sees the phone screen live', async () => {
+    await until(async () => (await state(v)).sharing === 'peer', 'friend viewing')
+    // A still screen sends no new frames, so wiggle something on the phone.
+    const wiggle = setInterval(() => void sh('input swipe 500 1400 500 600 300').catch(() => {}), 900)
+    try {
+      const f = await until(() => frames(v, '#screen-video'), 'video frames on friend', 30000)
+      console.log('       friend receives', JSON.stringify(f))
+    } finally {
+      clearInterval(wiggle)
+    }
+    await sleep(500)
+    await phoneShot('a05-phone-sharing')
+    await logShot('a06-friend-view', await v.screenshot())
+  }, { critical: true })
+
+  await step('phone leaves the app (goes to the home screen): video keeps flowing', async () => {
+    await sh('input keyevent KEYCODE_HOME')
+    await sleep(2500)
+    const wiggle = setInterval(() => void sh('input swipe 800 1200 200 1200 250').catch(() => {}), 900)
+    try {
+      const f = await until(() => frames(v, '#screen-video'), 'video frames while phone app is in background', 30000)
+      console.log('       friend receives', JSON.stringify(f))
+      await logShot('a07-friend-view-home', await v.screenshot())
+    } finally {
+      clearInterval(wiggle)
+    }
+  })
+
+  await step('while in background, the phone still gets reactions and counts time', async () => {
+    const before = await friend(page)
+    const secs0 = (await state(page)).secs
+    await v.mouse.click(200, 300)
+    await sleep(500)
+    if (!(await v.$('.chrome'))) await v.mouse.click(200, 300)
+    await v.click('#rbar [data-emoji="🔥"]')
+    await until(async () => ((await friend(page)).reacts['🔥'] || 0) > (before.reacts['🔥'] || 0), 'reaction received by backgrounded phone', 15000)
+    await until(async () => (await state(page)).secs >= secs0 + 3, 'session clock running in background', 15000)
+  })
+
+  await step('friend drops and rejoins while the phone is in background: sharing resumes by itself', async () => {
+    await v.evaluate(() => {
+      RTCDataChannel.prototype.send = () => {}
+      WebSocket.prototype.send = () => {}
+    })
+    await v.goto('about:blank')
+    await sleep(1500)
+    await v.goto(`${BASE}?e2e=true`)
+    await v.waitForSelector('#home')
+    await v.waitForSelector('.friend.waiting', { timeout: 40000 })
+    await v.click('[data-friend]', { force: true })
+    await until(async () => (await state(v)).sharing === 'peer', 'friend viewing again', 40000)
+    const wiggle = setInterval(() => void sh('input swipe 200 1200 800 1200 250').catch(() => {}), 900)
+    try {
+      await until(() => frames(v, '#screen-video'), 'video frames after rejoin', 30000)
+    } finally {
+      clearInterval(wiggle)
+    }
+  })
+
+  console.log('Apart mode on the phone')
+  await step('back in the app: cam + mic both ways', async () => {
+    await sh(`am start -n ${PKG}/.MainActivity`)
+    await sleep(1500)
+    await v.mouse.click(200, 300)
+    await sleep(500)
+    if (!(await v.$('.chrome'))) await v.mouse.click(200, 300)
+    await v.click('#mode-toggle')
+    await v.click('#mic')
+    await v.click('#cam')
+    await page.waitForSelector('#b-far', { timeout: 15000 })
+    await phoneShot('a08-apart-invite')
+    await page.click('#far-yes')
+    const tapped = await tapSystem([/permission_allow_foreground_only_button/, /^while using the app$/i], 4000)
+    if (tapped) console.log('       permission dialog:', tapped)
+    await until(async () => {
+      const [sp, sv] = [await state(page), await state(v)]
+      return sp.camOn && sp.micOn && sv.peerCam && sv.peerMic && sp.peerCam
+    }, 'cam and mic on', 25000)
+    const f = await until(() => frames(v, '#peer-cam video'), 'phone camera visible to friend', 25000)
+    console.log('       friend sees phone camera', JSON.stringify(f))
+    await until(() => frames(page, '#peer-cam video'), 'friend camera visible on phone', 25000)
+    await sleep(600)
+    await phoneShot('a09-apart-phone')
+    await logShot('a10-apart-friend', await v.screenshot())
+  })
+
+  await step('leaving the app in Apart mode shrinks it to a floating window', async () => {
+    await sh('input keyevent KEYCODE_HOME')
+    await until(async () => (await state(page)).pip, 'picture-in-picture active', 15000)
+    await sleep(1200)
+    await phoneShot('a11-floating-window')
+    const wiggle = setInterval(() => void sh('input swipe 800 1500 200 1500 250').catch(() => {}), 900)
+    try {
+      await until(() => frames(v, '#peer-cam video'), 'phone camera still live in floating window', 25000)
+      await until(() => frames(v, '#screen-video'), 'screen still live', 25000)
+    } finally {
+      clearInterval(wiggle)
+    }
+    console.log('       audio focus:', (await sh('dumpsys audio | grep -A4 "Audio Focus stack" | head -6')).replace(/\s+/g, ' ').slice(0, 300))
+  })
+
+  await step('Stop button in the notification ends the sharing', async () => {
+    await sh(`am startservice -n ${PKG}/.ScreenShareService -a app.scrolliamo.STOP; true`)
+    await until(async () => (await state(page)).sharing === 'none' && (await state(v)).sharing === 'none', 'sharing stopped on both', 15000)
+    const svc = await sh('dumpsys activity services app.scrolliamo | grep -c "isForeground=true"; true')
+    if (svc !== '0') throw new Error('foreground service still running')
+  })
+
+  console.log('\n--- app log (errors and our own lines) ---')
+  const log = await sh(`logcat -d -v brief | grep -E "Scrolliamo|AndroidRuntime|FATAL|Capacitor/Console.*(rror|ERR)|chromium.*(Uncaught|ERROR)" | tail -60; true`)
+  console.log(log)
+
+  await browser.close()
+  preview.kill()
+  await device.close()
+  const failed = results.filter((r) => !r.ok)
+  console.log(`\n${results.length - failed.length}/${results.length} passed`)
+  process.exit(failed.length ? 1 : 0)
+})().catch((e) => {
+  console.error('FATAL', e)
+  process.exit(2)
+})

@@ -113,7 +113,7 @@ function FriendSheet({ id }: { id: string }) {
             {f.name}
           </h2>
           <span className="muted" style={{ fontSize: 14 }}>
-            {f.sessions} {t('fr.sessions')}
+            {f.sessions} {t(f.sessions === 1 ? 'fr.session1' : 'fr.sessions')}
           </span>
         </div>
       </div>

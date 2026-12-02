@@ -51,9 +51,11 @@ function FriendCard({ f, index }: { f: Friend; index: number }) {
         ) : (
           <StreakChip streak={streak} />
         )}
-        <IconBtn label="stats" onClick={() => openSheet({ kind: 'friend', id: f.id })}>
-          <BarChart3 size={20} />
-        </IconBtn>
+        {!waiting && (
+          <IconBtn label="stats" onClick={() => openSheet({ kind: 'friend', id: f.id })}>
+            <BarChart3 size={20} />
+          </IconBtn>
+        )}
       </motion.div>
     </motion.div>
   )

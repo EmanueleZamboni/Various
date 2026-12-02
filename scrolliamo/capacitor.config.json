@@ -4,9 +4,15 @@
   "webDir": "dist",
   "backgroundColor": "#0b0714",
   "android": {
-    "backgroundColor": "#0b0714"
+    "backgroundColor": "#0b0714",
+    "allowMixedContent": false
   },
   "server": {
     "androidScheme": "https"
+  },
+  "plugins": {
+    "SystemBars": {
+      "style": "DARK"
+    }
   }
 }
