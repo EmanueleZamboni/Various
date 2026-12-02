@@ -1,0 +1,14 @@
+name: scrolliamo
+on:
+  push:
+    branches: [ccr-45c35925-1lyu6f]
+    paths: ['scrolliamo/**', '.github/workflows/scrolliamo.yml']
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          ls -la /dev/kvm || true
+          echo "ANDROID_HOME=$ANDROID_HOME"; ls $ANDROID_HOME/platforms $ANDROID_HOME/build-tools || true
+          java -version; node -v
