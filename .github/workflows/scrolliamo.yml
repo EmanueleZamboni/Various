@@ -53,6 +53,9 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          # Keep downloaded libraries between runs, so a busy download server cannot break a build.
+          cache-read-only: false
       - run: npm ci
       - run: npm run build
         env:
@@ -60,7 +63,13 @@ jobs:
       - run: npx cap sync android
       - name: Build APKs
         working-directory: scrolliamo/android
-        run: ./gradlew --no-daemon assembleRelease assembleDebug
+        run: |
+          for attempt in 1 2 3 4; do
+            ./gradlew --no-daemon assembleRelease assembleDebug && exit 0
+            echo "Build attempt $attempt failed (often a busy download server). Waiting before trying again."
+            sleep $((attempt * 45))
+          done
+          exit 1
       - run: |
           mkdir apks
           cp android/app/build/outputs/apk/release/app-release.apk apks/scrolliamo.apk
