@@ -4,11 +4,35 @@ on:
     branches: [ccr-45c35925-1lyu6f]
     paths: ['scrolliamo/**', '.github/workflows/scrolliamo.yml']
   workflow_dispatch:
+concurrency:
+  group: scrolliamo-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  probe:
+  android:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: scrolliamo
     steps:
-      - run: |
-          ls -la /dev/kvm || true
-          echo "ANDROID_HOME=$ANDROID_HOME"; ls $ANDROID_HOME/platforms $ANDROID_HOME/build-tools || true
-          java -version; node -v
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: scrolliamo/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci
+      - run: npm run build
+      - run: npx cap sync android
+      - name: Build APKs
+        working-directory: scrolliamo/android
+        run: ./gradlew --no-daemon assembleRelease assembleDebug
+      - run: find android/app/build/outputs -name "*.apk" -exec ls -la {} \;
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scrolliamo-apk
+          path: scrolliamo/android/app/build/outputs/apk/**/*.apk

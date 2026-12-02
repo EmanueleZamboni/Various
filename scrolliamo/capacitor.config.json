@@ -1,0 +1,12 @@
+{
+  "appId": "app.scrolliamo",
+  "appName": "Scrolliamo",
+  "webDir": "dist",
+  "backgroundColor": "#0b0714",
+  "android": {
+    "backgroundColor": "#0b0714"
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}
