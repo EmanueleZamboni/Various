@@ -76,3 +76,28 @@ export async function shareLink(text: string, url: string): Promise<'shared' | '
     return 'failed'
   }
 }
+
+// ── is the person looking at the app right now? ──────────────────────
+// In the Android app the page does not notice being sent to the background (the web view keeps
+// running so sharing can continue), so the native pause/resume signals are used there.
+let foreground = typeof document === 'undefined' ? true : !document.hidden
+const onFront = new Set<() => void>()
+const setForeground = (on: boolean) => {
+  if (foreground === on) return
+  foreground = on
+  if (on) onFront.forEach((cb) => cb())
+}
+if (isNative) {
+  void import('@capacitor/app').then(({ App }) => {
+    void App.addListener('pause', () => setForeground(false))
+    void App.addListener('resume', () => setForeground(true))
+  })
+} else if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => setForeground(!document.hidden))
+}
+export const inForeground = () => foreground
+/** Runs the callback every time the person comes back to the app. Returns the "stop listening" function. */
+export function onForeground(cb: () => void): () => void {
+  onFront.add(cb)
+  return () => void onFront.delete(cb)
+}

@@ -184,7 +184,11 @@ export function Voice({ stream }: { stream: MediaStream | null }) {
     const a = ref.current
     if (!a) return
     a.srcObject = stream
-    if (stream) a.play().catch(() => {})
+    if (!stream) return
+    // Browsers (iPhone above all) may refuse sound until the person touches the page: start on the next touch.
+    const onTouch = () => void a.play().catch(() => {})
+    a.play().catch(() => window.addEventListener('pointerdown', onTouch, { once: true }))
+    return () => window.removeEventListener('pointerdown', onTouch)
   }, [stream])
   return <audio ref={ref} autoPlay style={{ display: 'none' }} />
 }

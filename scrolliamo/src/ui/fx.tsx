@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { on, type Events } from '../lib/events'
 import { ACHIEVEMENTS, REACTIONS } from '../lib/game'
 import { t } from '../lib/i18n'
-import { haptic } from '../lib/platform'
+import { haptic, inForeground, onForeground } from '../lib/platform'
 import { bouncy } from './bits'
 
 function spawn(host: HTMLElement, r: Events['reaction']) {
@@ -87,6 +87,23 @@ export function ReactionBar({ onReact }: { onReact: (emoji: string) => void }) {
   )
 }
 
+// Confetti is drawn by a background worker on its own layer, so it can never make the app (or the
+// video being sent) stutter, even on a slow phone.
+let fire: confetti.CreateTypes | null = null
+function boom() {
+  try {
+    if (!fire) {
+      const canvas = document.createElement('canvas')
+      canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:100'
+      document.body.appendChild(canvas)
+      fire = confetti.create(canvas, { resize: true, useWorker: true })
+    }
+    void fire({ particleCount: 90, spread: 85, startVelocity: 42, ticks: 160, origin: { y: 0.22 }, colors: ['#ff4d8d', '#ff8a3d', '#ffc93d', '#8b5cf6', '#ffffff'], disableForReducedMotion: true })
+  } catch {
+    /* decoration only */
+  }
+}
+
 type Item = { id: number; kind: 'toast'; emoji?: string; text: string } | { id: number; kind: 'trophy'; ach: string }
 
 export function Toasts() {
@@ -101,19 +118,16 @@ export function Toasts() {
     const celebrate = (ach: string) => {
       push({ id: ++n, kind: 'trophy', ach }, 4200)
       void haptic('win')
-      void confetti({ particleCount: 110, spread: 85, startVelocity: 42, origin: { y: 0.22 }, colors: ['#ff4d8d', '#ff8a3d', '#ffc93d', '#8b5cf6', '#ffffff'], disableForReducedMotion: true })
+      boom()
     }
     // The one who shares is usually inside another app when a trophy lands: keep it for their return.
     const waiting: string[] = []
-    const offB = on('achievement', (e) => (document.hidden ? void waiting.push(e.id) : celebrate(e.id)))
-    const onBack = () => {
-      if (!document.hidden) waiting.splice(0).forEach((ach, i) => setTimeout(() => celebrate(ach), 500 + i * 1600))
-    }
-    document.addEventListener('visibilitychange', onBack)
+    const offB = on('achievement', (e) => (inForeground() ? celebrate(e.id) : void waiting.push(e.id)))
+    const offC = onForeground(() => waiting.splice(0).forEach((ach, i) => setTimeout(() => celebrate(ach), 600 + i * 1600)))
     return () => {
       offA()
       offB()
-      document.removeEventListener('visibilitychange', onBack)
+      offC()
     }
   }, [])
   return (

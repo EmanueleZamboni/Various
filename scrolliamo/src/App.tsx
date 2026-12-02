@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { APK_URL, APP_PACKAGE, APP_SCHEME, E2E } from './lib/config'
 import { t } from './lib/i18n'
-import { isAndroidWeb, isNative } from './lib/platform'
+import { inForeground, isAndroidWeb, isNative } from './lib/platform'
 import { startPresence } from './lib/presence'
 import * as session from './lib/session'
 import { useStore } from './lib/store'
@@ -120,5 +120,5 @@ export function App() {
 }
 
 if (E2E) {
-  ;(window as unknown as Record<string, unknown>).__scrl = { session, useSession: session.useSession, useStore, useUi, useUpdate }
+  ;(window as unknown as Record<string, unknown>).__scrl = { session, useSession: session.useSession, useStore, useUi, useUpdate, inForeground }
 }

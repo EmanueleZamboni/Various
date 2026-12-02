@@ -309,6 +309,32 @@ const showChrome = async (page) => {
     await until(async () => (await state(b2)).sharing === 'peer', 'B viewing again', 25000)
     await until(() => playing(b2, '#screen-video'), 'video after coming back', 20000)
   })
+  await step('two phones on networks that block direct links get a clear hint instead of spinning forever', async () => {
+    // Force "no usable path" on both sides.
+    const blocked = () => {
+      const Real = window.RTCPeerConnection
+      window.RTCPeerConnection = function (cfg) {
+        return new Real({ ...cfg, iceServers: [], iceTransportPolicy: 'relay' })
+      }
+      window.RTCPeerConnection.prototype = Real.prototype
+    }
+    const X = await mk('X', 'en-US')
+    const Y = await mk('Y', 'en-US')
+    await X.ctx.addInitScript(blocked)
+    await Y.ctx.addInitScript(blocked)
+    await X.page.goto(query())
+    await X.page.click('#ob-go')
+    await X.page.click('#invite')
+    const code = await X.page.getAttribute('#code', 'data-code')
+    await Y.page.goto(query(`#/j/${code}`))
+    await Y.page.click('#ob-go')
+    await X.page.waitForSelector('#stuck', { timeout: 60000 })
+    await Y.page.waitForSelector('#stuck', { timeout: 20000 })
+    await X.page.waitForTimeout(500)
+    await shot(Y.page, '17-stuck')
+    await X.ctx.close()
+    await Y.ctx.close()
+  })
   await step('a third person cannot enter a full room', async () => {
     const C = await mk('C', 'en-US')
     const fa = (await friends(a))[0]

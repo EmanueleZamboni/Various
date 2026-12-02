@@ -359,7 +359,7 @@ const frames = (page, sel) =>
     await clickControl(v, '#rbar [data-emoji="🔥"]')
     await until(async () => ((await friend(page)).reacts['🔥'] || 0) > (before.reacts['🔥'] || 0), 'reaction received by backgrounded phone', 15000)
     await until(async () => (await state(page)).secs >= secs0 + 3, 'session clock running in background', 15000)
-    console.log('       the app knows it is in the background:', await page.evaluate(() => document.hidden))
+    if (await page.evaluate(() => window.__scrl.inForeground())) throw new Error('the app thinks it is still on screen')
   })
 
   await step('friend drops and rejoins while the phone is in background: sharing resumes by itself', async () => {

@@ -26,6 +26,8 @@ export type SessionState = {
   peer: PeerInfo | null
   friendId: string | null
   linkWeak: boolean
+  /** Two attempts in a row could not link the phones: their networks probably block direct connections. */
+  stuck: boolean
   mode: Mode
   sharing: 'none' | 'me' | 'peer'
   shareBusy: boolean
@@ -52,6 +54,7 @@ const initial: SessionState = {
   peer: null,
   friendId: null,
   linkWeak: false,
+  stuck: false,
   mode: 'near',
   sharing: 'none',
   shareBusy: false,
@@ -108,6 +111,7 @@ let orphanTimer: ReturnType<typeof setTimeout> | null = null
 let turnTimer: ReturnType<typeof setTimeout> | null = null
 let link: Link | null = null
 let lastAttemptAt = 0
+let failedAttempts = 0
 const earlyIce = new Map<string, RTCIceCandidateInit[]>()
 
 let publisher: ScreenPublisher | null = null
@@ -134,6 +138,7 @@ const meUser = (): PeerUser => {
 
 export async function join(room: RoomRef) {
   await leave()
+  failedAttempts = 0
   const { me, friends } = useStore.getState()
   if (!me) return
   const gen = ++generation
@@ -371,6 +376,8 @@ function wireDc(l: Link, dc: RTCDataChannel) {
   const up = () => {
     if (link !== l || l.alive) return
     l.alive = true
+    failedAttempts = 0
+    set({ stuck: false })
     void onLinkUp(l)
   }
   dc.onopen = up
@@ -426,6 +433,7 @@ function dropLink(restart: boolean) {
   const l = link
   if (!l) return
   link = null
+  if (!l.alive && restart && ++failedAttempts >= 2) set({ stuck: true })
   if (l.downTimer) clearTimeout(l.downTimer)
   flushSecs()
   try {

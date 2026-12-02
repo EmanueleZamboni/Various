@@ -297,6 +297,14 @@ function Lobby({ onLeave }: { onLeave: () => void }) {
                 <h2 className="h2" id="waiting-title">
                   {s.status === 'connecting' ? t('ses.connecting') : peer ? t('ses.waitingFor', { name }) : t('ses.waiting')}
                 </h2>
+                {s.stuck && (
+                  <motion.div id="stuck" className="card" style={{ maxWidth: 330, textAlign: 'left', padding: 16 }} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={bouncy}>
+                    <b>📡 {t('ses.stuck')}</b>
+                    <div className="muted" style={{ fontSize: 14, marginTop: 6 }}>
+                      {t('ses.stuckSub')}
+                    </div>
+                  </motion.div>
+                )}
                 {fresh && (
                   <motion.div className="col center" style={{ gap: 14 }} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }}>
                     <QR text={inviteUrl(code)} />

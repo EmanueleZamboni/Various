@@ -2,6 +2,7 @@
 // private room waiting. It rides on the same encrypted relays as everything else.
 import { create } from 'zustand'
 import * as bus from './bus'
+import { inForeground } from './platform'
 import { useStore } from './store'
 
 type P = { online: Record<string, number>; waiting: Record<string, number> }
@@ -35,7 +36,7 @@ function sync() {
 
 function beat() {
   const { friends, me } = useStore.getState()
-  if (me && announcing && !document.hidden) {
+  if (me && announcing && inForeground()) {
     for (const f of Object.values(friends)) void bus.publish('pair:' + f.pair, { t: 'here', uid: me.id })
   }
   // Drop stale entries so the dots go grey a few seconds after someone leaves.
