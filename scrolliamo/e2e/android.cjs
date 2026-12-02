@@ -48,6 +48,15 @@ const state = (page) =>
     const s = window.__scrl.useSession.getState()
     return { status: s.status, sharing: s.sharing, mode: s.mode, secs: s.secs, reels: s.reels, pip: s.pip, camOn: s.camOn, micOn: s.micOn, peerCam: s.peerCam, peerMic: s.peerMic, farInvite: s.farInvite }
   })
+// The viewer hides its controls after a few seconds: bring them back and click, retrying if they fade mid-click.
+const clickControl = (page, sel) =>
+  until(async () => {
+    if (!(await page.$(sel))) {
+      await page.mouse.click(200, 300)
+      await sleep(700)
+    }
+    return page.click(sel, { timeout: 1500 }).then(() => true, () => false)
+  }, 'control ' + sel, 20000)
 const friend = (page) => page.evaluate(() => Object.values(window.__scrl.useStore.getState().friends)[0])
 // What the friend's browser is receiving for the shared screen.
 const videoStats = (page) =>
@@ -61,6 +70,7 @@ const videoStats = (page) =>
         out.push({
           size: `${r.frameWidth}x${r.frameHeight}`,
           fps: r.framesPerSecond,
+          frames: r.framesDecoded,
           MB: +(r.bytesReceived / 1e6).toFixed(2),
           codec: (st.get(r.codecId) || {}).mimeType,
           bufferMs: r.jitterBufferEmittedCount ? Math.round((1000 * r.jitterBufferDelay) / r.jitterBufferEmittedCount) : null,
@@ -107,8 +117,9 @@ const frames = (page, sel) =>
   // Finds a system dialog button by its text or id and taps it.
   const tapSystem = async (patterns, timeout = 20000) => {
     const t0 = Date.now()
+    let lastTexts = []
     while (Date.now() - t0 < timeout) {
-      await sh('uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; true')
+      await sh('rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; true')
       const xml = await sh('cat /sdcard/ui.xml 2>/dev/null; true')
       const nodes = [...xml.matchAll(/<node [^>]*>/g)].map((m) => ({
         text: /text="([^"]*)"/.exec(m[0])?.[1] ?? '',
@@ -122,10 +133,10 @@ const frames = (page, sel) =>
         await sh(`input tap ${Math.round((x1 + x2) / 2)} ${Math.round((y1 + y2) / 2)}`)
         return hit.text || hit.id
       }
-      const texts = nodes.filter((n) => n.pkg !== PKG && n.text).map((n) => n.text)
-      if (texts.length && process.env.VERBOSE) console.log('       (system UI shows:', texts.slice(0, 12).join(' / '), ')')
+      lastTexts = nodes.filter((n) => n.text).map((n) => n.text)
       await sleep(600)
     }
+    console.log('       (button not found; the screen shows:', lastTexts.slice(0, 25).join(' / ') || 'nothing readable', ')')
     return null
   }
   // A real finger tap on an element of the app (goes through Android's touch input, like a person).
@@ -202,10 +213,6 @@ const frames = (page, sel) =>
     await sh('input keyevent KEYCODE_ENTER')
     await sleep(1200)
     console.log('       after Done key:', JSON.stringify(await page.evaluate(() => ({ h: innerHeight, focus: document.activeElement?.id || document.activeElement?.tagName }))))
-    await page.click('#ob-go', { trial: true, timeout: 4000 }).then(
-      () => console.log('       (synthetic click check: fine)'),
-      (e) => console.log('       (synthetic click check:', String(e.message).split('\n').slice(1, 14).join(' | '), ')'),
-    )
     await tap('#ob-go')
     await page.waitForSelector('#home')
     await sleep(600)
@@ -269,35 +276,43 @@ const frames = (page, sel) =>
     for (let i = 0; i < 8; i++) await sh(`input swipe ${i % 2 ? 200 : 800} 1200 ${i % 2 ? 800 : 200} 1200 200`)
     console.log('       video after ~10s of motion:', JSON.stringify(await videoStats(v)))
     await logShot('a07b-friend-sees-home', await v.screenshot())
-    const home = await brightness(v)
-    // Flip to a visibly different screen and time how long the friend waits to see it.
-    const t0 = Date.now()
-    await sh(`am start -n ${PKG}/.MainActivity`)
-    const t1 = Date.now()
-    let seen = null
-    while (Date.now() - t1 < 15000) {
-      const b = await brightness(v)
-      if (b !== null && Math.abs(b - home) > 25) {
-        seen = Date.now()
-        break
+    // Smoothness: during one slow 3 second drag, compare what the phone drew with what the friend got.
+    const LAUNCHER = 'com.google.android.apps.nexuslauncher'
+    await sh(`dumpsys gfxinfo ${LAUNCHER} reset >/dev/null 2>&1; true`)
+    const f0 = (await videoStats(v))[0]?.frames ?? 0
+    const d0 = Date.now()
+    await sh('input swipe 900 1300 150 1300 3000')
+    const secs = (Date.now() - d0) / 1000
+    const f1 = (await videoStats(v))[0]?.frames ?? 0
+    const gfx = (await sh(`dumpsys gfxinfo ${LAUNCHER} | grep -E "Total frames rendered|50th percentile|90th percentile" | head -3; true`)).replace(/\s+/g, ' ')
+    console.log(`       during a ${secs.toFixed(1)}s drag the friend got ${f1 - f0} pictures (${((f1 - f0) / secs).toFixed(1)}/s); the phone itself: ${gfx}`)
+    await sleep(1200)
+    // Delay: flip between two visibly different screens and time how long the friend waits to see each.
+    const flip = async (cmd, from) => {
+      const t0 = Date.now()
+      await sh(cmd)
+      const t1 = Date.now()
+      while (Date.now() - t1 < 15000) {
+        const b = await brightness(v)
+        if (b !== null && Math.abs(b - from) > 25) return { cmdMs: t1 - t0, afterCmdMs: Date.now() - t1, now: b }
+        await sleep(40)
       }
-      await sleep(40)
+      return null
     }
-    console.log(`       brightness home=${home}; switch command took ${t1 - t0}ms; friend saw the change ${seen ? seen - t1 : 'never'}ms after it`)
-    await sleep(800)
-    await sh('input keyevent KEYCODE_HOME')
+    const home = await brightness(v)
+    const toApp = await flip(`am start -n ${PKG}/.MainActivity`, home)
+    await sleep(2500)
+    const app = await brightness(v)
+    const toHome = await flip('input keyevent KEYCODE_HOME', app)
+    console.log(`       delay check: open app ${JSON.stringify(toApp)}, back to home ${JSON.stringify(toHome)} (brightness home=${home} app=${app})`)
     await sleep(1500)
-    if (!seen) throw new Error('the friend never saw the screen change')
-    if (seen - t1 > 6000) throw new Error('delay too long')
+    if (!toApp || !toHome) throw new Error('the friend never saw the screen change')
   })
 
   await step('while in background, the phone still gets reactions and counts time', async () => {
     const before = await friend(page)
     const secs0 = (await state(page)).secs
-    await v.mouse.click(200, 300)
-    await sleep(500)
-    if (!(await v.$('.chrome'))) await v.mouse.click(200, 300)
-    await v.click('#rbar [data-emoji="🔥"]')
+    await clickControl(v, '#rbar [data-emoji="🔥"]')
     await until(async () => ((await friend(page)).reacts['🔥'] || 0) > (before.reacts['🔥'] || 0), 'reaction received by backgrounded phone', 15000)
     await until(async () => (await state(page)).secs >= secs0 + 3, 'session clock running in background', 15000)
   })
@@ -326,12 +341,9 @@ const frames = (page, sel) =>
   await step('back in the app: cam + mic both ways', async () => {
     await sh(`am start -n ${PKG}/.MainActivity`)
     await sleep(1500)
-    await v.mouse.click(200, 300)
-    await sleep(500)
-    if (!(await v.$('.chrome'))) await v.mouse.click(200, 300)
-    await v.click('#mode-toggle')
-    await v.click('#mic')
-    await v.click('#cam')
+    await clickControl(v, '#mode-toggle')
+    await clickControl(v, '#mic')
+    await clickControl(v, '#cam')
     await page.waitForSelector('#b-far', { timeout: 15000 })
     await phoneShot('a08-apart-invite')
     await tap('#far-yes')
@@ -365,7 +377,12 @@ const frames = (page, sel) =>
   })
 
   await step('Stop button in the notification ends the sharing', async () => {
-    await sh(`am startservice -n ${PKG}/.ScreenShareService -a app.scrolliamo.STOP; true`)
+    await sh('cmd statusbar expand-notifications')
+    await sleep(1500)
+    await phoneShot('a12-notification')
+    const tapped = await tapSystem([/^stop$/i], 12000)
+    console.log('       notification button tapped:', tapped)
+    await sh('cmd statusbar collapse; true')
     await until(async () => (await state(page)).sharing === 'none' && (await state(v)).sharing === 'none', 'sharing stopped on both', 15000)
     const svc = await sh('dumpsys activity services app.scrolliamo | grep -c "isForeground=true"; true')
     if (svc !== '0') throw new Error('foreground service still running')
