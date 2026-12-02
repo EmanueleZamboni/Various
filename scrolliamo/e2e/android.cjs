@@ -476,6 +476,14 @@ const frames = (page, sel) =>
     await until(async () => (await state(page)).sharing === 'none' && (await state(v)).sharing === 'none', 'sharing stopped on both', 15000)
   })
 
+  await step('tapping an invite link elsewhere on the phone opens the app in that room', async () => {
+    await sh(`am start -a android.intent.action.VIEW -d "scrolliamo://j/KMN234" -p ${PKG}`)
+    await until(async () => {
+      const r = await page.evaluate(() => window.__scrl.useSession.getState().room)
+      return r && r.kind === 'code' && r.code === 'KMN234'
+    }, 'the room from the link', 15000)
+  })
+
   console.log('\n--- app log (errors and our own lines) ---')
   const log = await sh(`logcat -d -v brief | grep -E "Scrolliamo|AndroidRuntime|FATAL|Capacitor/Console.*(rror|ERR)|chromium.*(Uncaught|ERROR)" | tail -60; true`)
   console.log(log)

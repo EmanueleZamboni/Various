@@ -5,7 +5,7 @@ const fs = require('fs')
 const path = require('path')
 ;(async () => {
   const dir = path.join(__dirname, 'out')
-  const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /^a\d+.*\.png$/.test(f)).sort() : []
+  const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => new RegExp('^' + (process.argv[2] || 'a') + '\\d+.*\\.png$').test(f)).sort() : []
   if (!files.length) return
   const browser = await chromium.launch()
   const page = await browser.newPage()

@@ -35,7 +35,7 @@ jobs:
       - name: iPhone check (a friend joins from Safari's engine)
         # Extra information: Linux WebKit is close to, but not the same as, Safari on an iPhone.
         continue-on-error: true
-        run: npx playwright install --with-deps webkit && node e2e/safari.cjs
+        run: npx playwright install --with-deps webkit && node e2e/safari.cjs && node e2e/shots-to-log.cjs s
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -126,7 +126,7 @@ jobs:
           disable-animations: false
           working-directory: scrolliamo
           # One automatic second try: CI emulators are slow and occasionally hiccup.
-          script: node e2e/android.cjs || node e2e/android.cjs
+          script: (node e2e/android.cjs || node e2e/android.cjs) && node e2e/release-smoke.cjs
       - name: Screenshots as text (for remote review)
         if: always()
         run: node e2e/shots-to-log.cjs

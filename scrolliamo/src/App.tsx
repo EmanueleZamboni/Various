@@ -97,11 +97,7 @@ export function App() {
 
   return (
     <div className="app" key={lang ?? 'auto'}>
-      <div className="bg">
-        <i className="blob a" />
-        <i className="blob b" />
-        <i className="blob c" />
-      </div>
+      <div className="bg" />
       <AnimatePresence mode="wait" initial={false}>
         {landing ? (
           <Landing key="landing" onWeb={() => setLanding(false)} />

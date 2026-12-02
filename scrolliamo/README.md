@@ -54,7 +54,7 @@ src/lib/presence.ts    "your friend is waiting for you" on the home screen
 src/screens/           Onboarding, Home, Session, Sheets
 src/ui/                shared pieces, flying reactions, toasts, confetti
 android/               Capacitor Android project + native screen sharing plugin
-e2e/run.cjs            two simulated phones in two browsers (22 checks)
+e2e/run.cjs            two simulated phones in two browsers
 e2e/android.cjs        the real Android app in an emulator + a browser as the friend
 ```
 
@@ -68,10 +68,23 @@ npm run build && npx cap sync android
 cd android && ./gradlew assembleRelease   # needs JDK 21 and the Android SDK
 ```
 
-Every push runs `.github/workflows/scrolliamo.yml`: web build + two-phone test (local relay and the
-real public relays), Android build, emulator test, and it publishes the installable APK at
+Every push runs `.github/workflows/scrolliamo.yml`:
 
-https://github.com/EmanueleZamboni/Various/releases/download/scrolliamo/scrolliamo.apk
+1. **Web**: build, then two simulated phones go through the whole product (`e2e/run.cjs`), once on a
+   local relay and once on the real public relays. Plus an iPhone check on Safari's engine
+   (`e2e/safari.cjs`).
+2. **Android build**: release and debug APKs.
+3. **Real app in emulators** (Android 14 and Android 16, `e2e/android.cjs`): the installed app pairs
+   with a browser over the public relays, shares its screen through the real system dialog, keeps
+   streaming from the home screen, reconnects, does camera + mic, shrinks to the floating window,
+   stops from the notification, watches the friend's screen and takes the scroll back.
+4. **Publish**: only if the tests pass, the APK goes to the stable link
+
+   https://github.com/EmanueleZamboni/Various/releases/download/scrolliamo/scrolliamo.apk
+
+   The installed app checks that release and offers the update on its home screen.
+
+Test screenshots are attached to each run as artifacts.
 
 The web version for invite links is built into `../docs/scrolliamo` with `npm run build:pages` and
 served by GitHub Pages (Settings, Pages, "Deploy from a branch", branch `ccr-45c35925-1lyu6f`,
@@ -80,7 +93,9 @@ folder `/docs`).
 ## Known limits
 
 - iPhone can watch, react and talk, but cannot share its screen.
-- No TURN relay: on some mobile networks the two devices cannot reach each other directly.
+- No TURN relay: on some mobile networks the two devices cannot reach each other directly. The app
+  says so and suggests the same Wi-Fi. A TURN server can be added in `src/lib/config.ts`
+  (`ICE_SERVERS`).
 - In Apart mode the reel's sound reaches your friend through your microphone (so use the speaker,
   not headphones). Capturing app audio directly is blocked by Instagram and TikTok.
 - "Your turn" swaps who shares. Really controlling someone else's phone is not possible on iOS and
@@ -89,5 +104,7 @@ folder `/docs`).
 - The app is signed with a key that is committed in this public repository
   (`android/app/scrolliamo-mvp.jks`). Fine for installing it yourself, must be replaced before
   publishing on a store.
+- CI emulators draw only a few pictures per second, so smoothness and delay on a real phone are
+  not measured by the tests.
 - The public MQTT relays are free community services with no uptime promise. Three are used at
   once, so one being down does not matter.
