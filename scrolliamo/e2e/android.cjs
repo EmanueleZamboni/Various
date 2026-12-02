@@ -142,17 +142,48 @@ const frames = (page, sel) =>
   }
   // A real finger tap on an element of the app (goes through Android's touch input, like a person).
   const [screenW, screenH] = (/(\d+)x(\d+)/.exec(await sh('wm size')) || []).slice(1).map(Number)
+  // It also checks that the app really received the tap, and says so when it did not.
   const tap = async (sel, timeout = 15000) => {
     await page.waitForSelector(sel, { state: 'visible', timeout })
     await sleep(350) // let entrance animations settle
-    const r = await page.evaluate((sel) => {
-      const b = document.querySelector(sel).getBoundingClientRect()
-      return { x: b.left + b.width / 2, y: b.top + b.height / 2, vw: innerWidth, vh: innerHeight }
-    }, sel)
-    const scale = screenW / r.vw
-    // Where the web view starts on the screen: at the very top when the app draws behind the status bar.
-    if (webTop === null) webTop = r.vh * scale >= screenH - 4 ? 0 : await findWebTop()
-    await sh(`input tap ${Math.round(r.x * scale)} ${Math.round(webTop + r.y * scale)}`)
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      const token = `${sel}#${attempt}#${Date.now()}`
+      const r = await page.evaluate(
+        ([sel, token]) => {
+          if (!window.__ev) {
+            window.__ev = []
+            const rec = (e) => {
+              const el = e.target instanceof Element ? e.target.closest('[id]') : null
+              window.__ev.push({ k: e.type.replace('pointer', ''), t: Date.now(), x: Math.round(e.clientX), y: Math.round(e.clientY), on: el ? el.id : '?' })
+              if (window.__ev.length > 60) window.__ev.shift()
+            }
+            for (const k of ['pointerdown', 'pointerup', 'pointercancel', 'click']) document.addEventListener(k, rec, true)
+          }
+          const el = document.querySelector(sel)
+          if (!el) return null
+          el.addEventListener('click', () => (window.__tapOk = token), { capture: true, once: true })
+          const b = el.getBoundingClientRect()
+          return { x: b.left + b.width / 2, y: b.top + b.height / 2, vw: innerWidth, vh: innerHeight }
+        },
+        [sel, token],
+      )
+      if (!r) return // gone: an earlier tap got through late
+      const scale = screenW / r.vw
+      // Where the web view starts on the screen: at the very top when the app draws behind the status bar.
+      if (webTop === null) webTop = r.vh * scale >= screenH - 4 ? 0 : await findWebTop()
+      const t0 = Date.now()
+      await sh(`input tap ${Math.round(r.x * scale)} ${Math.round(webTop + r.y * scale)}`)
+      for (let i = 0; i < 16; i++) {
+        if ((await page.evaluate(() => window.__tapOk)) === token) {
+          if (attempt > 1) console.log(`       (tap on ${sel} needed ${attempt} tries)`)
+          return
+        }
+        await sleep(200)
+      }
+      const seen = await page.evaluate((t0) => window.__ev.filter((e) => e.t >= t0 - 200).map((e) => `${e.k}@${e.x},${e.y}>${e.on}+${e.t - t0}ms`), t0)
+      console.log(`       (tap ${attempt} on ${sel} at ${Math.round(r.x)},${Math.round(r.y)} not received in ${Date.now() - t0}ms; the app saw: ${seen.join(' ') || 'no touch at all'})`)
+    }
+    throw new Error(`the app never received the tap on ${sel}`)
   }
   let webTop = null
   const findWebTop = async () => {
@@ -328,6 +359,7 @@ const frames = (page, sel) =>
     await clickControl(v, '#rbar [data-emoji="🔥"]')
     await until(async () => ((await friend(page)).reacts['🔥'] || 0) > (before.reacts['🔥'] || 0), 'reaction received by backgrounded phone', 15000)
     await until(async () => (await state(page)).secs >= secs0 + 3, 'session clock running in background', 15000)
+    console.log('       the app knows it is in the background:', await page.evaluate(() => document.hidden))
   })
 
   await step('friend drops and rejoins while the phone is in background: sharing resumes by itself', async () => {
@@ -353,6 +385,9 @@ const frames = (page, sel) =>
   console.log('Apart mode on the phone')
   await step('back in the app: cam + mic both ways', async () => {
     await sh(`am start -n ${PKG}/.MainActivity`)
+    const trophy = await page.waitForSelector('.trophy', { timeout: 6000 }).then(() => true, () => false)
+    console.log('       trophy earned while away is shown on return:', trophy)
+    if (trophy) await phoneShot('a07c-trophy-on-return')
     await sleep(1500)
     await clickControl(v, '#mode-toggle')
     await clickControl(v, '#mic')

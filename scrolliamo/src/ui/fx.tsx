@@ -98,14 +98,22 @@ export function Toasts() {
       setTimeout(() => setItems((list) => list.filter((i) => i.id !== item.id)), ms)
     }
     const offA = on('toast', (e) => push({ id: ++n, kind: 'toast', ...e }, 2800))
-    const offB = on('achievement', (e) => {
-      push({ id: ++n, kind: 'trophy', ach: e.id }, 4200)
+    const celebrate = (ach: string) => {
+      push({ id: ++n, kind: 'trophy', ach }, 4200)
       void haptic('win')
       void confetti({ particleCount: 110, spread: 85, startVelocity: 42, origin: { y: 0.22 }, colors: ['#ff4d8d', '#ff8a3d', '#ffc93d', '#8b5cf6', '#ffffff'], disableForReducedMotion: true })
-    })
+    }
+    // The one who shares is usually inside another app when a trophy lands: keep it for their return.
+    const waiting: string[] = []
+    const offB = on('achievement', (e) => (document.hidden ? void waiting.push(e.id) : celebrate(e.id)))
+    const onBack = () => {
+      if (!document.hidden) waiting.splice(0).forEach((ach, i) => setTimeout(() => celebrate(ach), 500 + i * 1600))
+    }
+    document.addEventListener('visibilitychange', onBack)
     return () => {
       offA()
       offB()
+      document.removeEventListener('visibilitychange', onBack)
     }
   }, [])
   return (
