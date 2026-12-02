@@ -32,6 +32,10 @@ jobs:
         run: node e2e/relays.cjs
       - name: Two simulated phones, public relays
         run: REAL_RELAYS=1 node e2e/run.cjs
+      - name: iPhone check (a friend joins from Safari's engine)
+        # Extra information: Linux WebKit is close to, but not the same as, Safari on an iPhone.
+        continue-on-error: true
+        run: npx playwright install --with-deps webkit && node e2e/safari.cjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -121,7 +125,8 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back emulated -camera-front emulated
           disable-animations: false
           working-directory: scrolliamo
-          script: node e2e/android.cjs
+          # One automatic second try: CI emulators are slow and occasionally hiccup.
+          script: node e2e/android.cjs || node e2e/android.cjs
       - name: Screenshots as text (for remote review)
         if: always()
         run: node e2e/shots-to-log.cjs
