@@ -4,6 +4,8 @@ const env = import.meta.env
 export const PUBLIC_URL: string = env.VITE_PUBLIC_URL ?? 'https://emanuelezamboni.github.io/Various/scrolliamo/'
 export const APK_URL: string =
   env.VITE_APK_URL ?? 'https://github.com/EmanueleZamboni/Various/releases/download/scrolliamo/scrolliamo.apk'
+/** Where the app looks for a newer build of itself. */
+export const RELEASE_API = 'https://api.github.com/repos/EmanueleZamboni/Various/releases/tags/scrolliamo'
 export const APP_SCHEME = 'scrolliamo'
 export const APP_PACKAGE = 'app.scrolliamo'
 export const VERSION: string = env.VITE_APP_VERSION ?? 'dev'

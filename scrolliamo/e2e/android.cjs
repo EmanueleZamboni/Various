@@ -14,6 +14,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const results = []
 let fatal = false
+let onFail = null
 async function step(name, fn, { critical = false } = {}) {
   if (fatal) return void results.push({ name, ok: false, err: 'skipped' })
   const t0 = Date.now()
@@ -23,7 +24,8 @@ async function step(name, fn, { critical = false } = {}) {
     console.log(`  ok   ${name} (${Date.now() - t0}ms)`)
   } catch (e) {
     results.push({ name, ok: false })
-    console.log(`  FAIL ${name}: ${String(e.message || e).split('\n').slice(0, 4).join(' | ')}`)
+    console.log(`  FAIL ${name}: ${String(e.message || e).split('\n').slice(0, 16).join(' | ')}`)
+    if (onFail) await onFail(results.length).catch(() => {})
     if (critical) fatal = true
   }
 }
@@ -90,10 +92,28 @@ const frames = (page, sel) =>
     }
     return null
   }
+  // A real finger tap on an element of the app (goes through Android's touch input, like a person).
+  const [screenW, screenH] = (/(\d+)x(\d+)/.exec(await sh('wm size')) || []).slice(1).map(Number)
+  const tap = async (sel, timeout = 15000) => {
+    await page.waitForSelector(sel, { state: 'visible', timeout })
+    await sleep(350) // let entrance animations settle
+    const r = await page.evaluate((sel) => {
+      const b = document.querySelector(sel).getBoundingClientRect()
+      return { x: b.left + b.width / 2, y: b.top + b.height / 2, vw: innerWidth, vh: innerHeight }
+    }, sel)
+    const scale = screenW / r.vw
+    const top = Math.max(0, Math.round(screenH - r.vh * scale)) > 200 ? 0 : Math.max(0, Math.round(screenH - r.vh * scale))
+    await sh(`input tap ${Math.round(r.x * scale)} ${Math.round(top + r.y * scale)}`)
+  }
   const logShot = async (name, png) => {
     fs.writeFileSync(path.join(OUT, name + '.png'), png)
   }
   const phoneShot = async (name) => logShot(name, await device.screenshot())
+  onFail = async (n) => {
+    await phoneShot(`a9${String(n).padStart(2, '0')}-failed`)
+    const top = await sh('dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | head -2; true')
+    console.log('       on top:', top.replace(/\s+/g, ' '))
+  }
 
   const preview = spawn('npx', ['vite', 'preview', '--port', '4173', '--strictPort'], { cwd: path.join(__dirname, '..'), stdio: 'ignore' })
   await until(() => fetch(BASE).then((r) => r.ok).catch(() => false), 'preview server', 30000)
@@ -126,15 +146,27 @@ const frames = (page, sel) =>
     console.log('       user agent:', await page.evaluate(() => navigator.userAgent))
     await sleep(800)
     await phoneShot('a01-onboarding')
+    console.log('       screen', `${screenW}x${screenH}`, 'web view', JSON.stringify(await page.evaluate(() => ({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio }))))
+    await tap('#name')
+    await sleep(1500)
+    await phoneShot('a01b-keyboard')
+    console.log('       with keyboard:', JSON.stringify(await page.evaluate(() => ({ h: innerHeight, vv: Math.round(visualViewport.height), focus: document.activeElement?.id, go: Math.round(document.querySelector('#ob-go').getBoundingClientRect().bottom) }))))
     await page.fill('#name', 'Pixel')
-    await page.click('#ob-go')
+    await sh('input keyevent KEYCODE_ENTER')
+    await sleep(1200)
+    console.log('       after Done key:', JSON.stringify(await page.evaluate(() => ({ h: innerHeight, focus: document.activeElement?.id || document.activeElement?.tagName }))))
+    await page.click('#ob-go', { trial: true, timeout: 4000 }).then(
+      () => console.log('       (synthetic click check: fine)'),
+      (e) => console.log('       (synthetic click check:', String(e.message).split('\n').slice(1, 14).join(' | '), ')'),
+    )
+    await tap('#ob-go')
     await page.waitForSelector('#home')
     await sleep(600)
     await phoneShot('a02-home')
   }, { critical: true })
 
   await step('invite from the phone, friend joins from a browser link (public relays)', async () => {
-    await page.click('#invite')
+    await tap('#invite')
     await page.waitForSelector('#code')
     code = await page.getAttribute('#code', 'data-code')
     await sleep(700)
@@ -150,7 +182,7 @@ const frames = (page, sel) =>
 
   console.log('Screen sharing from the phone')
   await step('phone starts sharing (system permission dialog accepted)', async () => {
-    await page.click('#share')
+    await tap('#share')
     const tapped = await tapSystem([/^android:id\/button1$/, /^(start|start now|share screen|share|start sharing|allow)$/i], 25000)
     console.log('       system dialog button tapped:', tapped)
     await until(async () => (await state(page)).sharing === 'me', 'phone sharing', 20000)
@@ -228,7 +260,7 @@ const frames = (page, sel) =>
     await v.click('#cam')
     await page.waitForSelector('#b-far', { timeout: 15000 })
     await phoneShot('a08-apart-invite')
-    await page.click('#far-yes')
+    await tap('#far-yes')
     const tapped = await tapSystem([/permission_allow_foreground_only_button/, /^while using the app$/i], 4000)
     if (tapped) console.log('       permission dialog:', tapped)
     await until(async () => {

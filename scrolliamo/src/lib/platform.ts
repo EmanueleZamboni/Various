@@ -29,6 +29,7 @@ export interface ScreenSharePlugin {
   keepAwake(opts: { on: boolean }): Promise<void>
   listApps(): Promise<{ apps: NativeApp[] }>
   openApp(opts: { id: string }): Promise<void>
+  openUrl(opts: { url: string }): Promise<void>
   addListener(event: 'ice', cb: (e: NativeIce) => void): Promise<PluginListenerHandle>
   addListener(event: 'stopped', cb: (e: { reason: string }) => void): Promise<PluginListenerHandle>
   addListener(event: 'peerState', cb: (e: { peerId: string; state: string }) => void): Promise<PluginListenerHandle>

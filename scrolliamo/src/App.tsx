@@ -6,6 +6,7 @@ import { isAndroidWeb, isNative } from './lib/platform'
 import { startPresence } from './lib/presence'
 import * as session from './lib/session'
 import { useStore } from './lib/store'
+import { checkUpdate, useUpdate } from './lib/update'
 import { closeRoom, closeSheet, handleLink, openRoom, useUi } from './lib/ui'
 import { Onboarding } from './screens/Onboarding'
 import { Home } from './screens/Home'
@@ -89,6 +90,7 @@ export function App() {
   useEffect(() => {
     if (!me) return
     startPresence()
+    void checkUpdate()
     const p = useUi.getState().pending
     if (p && !landing) openRoom(p)
   }, [me, landing])
@@ -118,5 +120,5 @@ export function App() {
 }
 
 if (E2E) {
-  ;(window as unknown as Record<string, unknown>).__scrl = { session, useSession: session.useSession, useStore, useUi }
+  ;(window as unknown as Record<string, unknown>).__scrl = { session, useSession: session.useSession, useStore, useUi, useUpdate }
 }

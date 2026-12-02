@@ -18,6 +18,7 @@ export function ProfileEditor(p: { name: string; emoji: string; color: number; o
         placeholder={t('ob.name')}
         onChange={(e) => p.onChange({ name: e.target.value })}
         onFocus={(e) => e.target.select()}
+        onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
         enterKeyHint="done"
         autoComplete="off"
         style={{ textAlign: 'center' }}

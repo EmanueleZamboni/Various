@@ -347,7 +347,7 @@ function Lobby({ onLeave }: { onLeave: () => void }) {
             <ReactionBar onReact={react} />
           </>
         ) : fresh ? (
-          <Btn id="send-link" block onClick={() => void share(t('inv.msg'), inviteUrl(code))}>
+          <Btn id="send-link" block onClick={() => void share(t('inv.msg', { code }), inviteUrl(code))}>
             <Send size={20} /> {t('inv.share')}
           </Btn>
         ) : (

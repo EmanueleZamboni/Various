@@ -318,4 +318,20 @@ public class ScreenSharePlugin extends Plugin implements RtcEngine.Events {
         });
         call.resolve();
     }
+
+    /** Opens a web address in the phone's browser (used to download a newer version of the app). */
+    @PluginMethod
+    public void openUrl(PluginCall call) {
+        String url = call.getString("url", "");
+        if (url == null || !url.startsWith("https://")) {
+            call.reject("Bad address");
+            return;
+        }
+        try {
+            getActivity().startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            call.resolve();
+        } catch (Throwable t) {
+            call.reject("No browser found");
+        }
+    }
 }

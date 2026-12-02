@@ -1,4 +1,4 @@
-import { BarChart3, Keyboard, Plus } from 'lucide-react'
+import { BarChart3, Download, Keyboard, Plus } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect } from 'react'
 import { gradientOf } from '../lib/game'
@@ -6,6 +6,7 @@ import { t } from '../lib/i18n'
 import { setAnnouncing, usePresence } from '../lib/presence'
 import { useStore, type Friend } from '../lib/store'
 import { inviteNew, openRoom, openSheet } from '../lib/ui'
+import { installUpdate, useUpdate } from '../lib/update'
 import { addDays, dayKey, streakOf } from '../lib/util'
 import { Avatar, bouncy, Btn, IconBtn, Logo, StreakChip } from '../ui/bits'
 
@@ -65,6 +66,7 @@ export function Home() {
   const me = useStore((s) => s.me)!
   const friends = useStore((s) => s.friends)
   const waiting = usePresence((s) => s.waiting)
+  const update = useUpdate((s) => s.latest)
   const list = Object.values(friends).sort(
     (a, b) => Number(!!waiting[b.id]) - Number(!!waiting[a.id]) || b.lastAt - a.lastAt || b.addedAt - a.addedAt,
   )
@@ -115,6 +117,15 @@ export function Home() {
         )}
       </div>
       <div className="dock">
+        {update && (
+          <motion.button id="update" className="banner" style={{ width: '100%' }} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} whileTap={{ scale: 0.97 }} onClick={installUpdate}>
+            <span style={{ fontSize: 22 }}>✨</span>
+            <span style={{ flex: 1, textAlign: 'left' }}>{t('home.update')}</span>
+            <span className="btn primary small" style={{ minHeight: 40 }}>
+              <Download size={16} /> {t('home.updateGo')}
+            </span>
+          </motion.button>
+        )}
         <Btn id="invite" block onClick={inviteNew}>
           <Plus size={22} strokeWidth={3} /> {t('home.invite')}
         </Btn>
