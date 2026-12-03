@@ -2,11 +2,25 @@ import { AnimatePresence, motion, useDragControls } from 'motion/react'
 import QRCode from 'qrcode'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { gradientOf } from '../lib/game'
+import { t } from '../lib/i18n'
 import { haptic } from '../lib/platform'
 import type { Streak } from '../lib/util'
 
 export const spring = { type: 'spring', stiffness: 420, damping: 30 } as const
 export const bouncy = { type: 'spring', stiffness: 520, damping: 18 } as const
+
+/** Logo, name and claim, always together. */
+export function Brand({ size = 36 }: { size?: number }) {
+  return (
+    <div className="row brand" style={{ gap: 10 }}>
+      <Logo size={size} />
+      <div>
+        <span className="wordmark">scrolliamo</span>
+        <span className="claim">{t('app.tagline')}</span>
+      </div>
+    </div>
+  )
+}
 
 export function Logo({ size = 44 }: { size?: number }) {
   return (

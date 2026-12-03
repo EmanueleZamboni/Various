@@ -1,6 +1,6 @@
 # Scrolliamo
 
-Scroll reels together. One person shares their phone screen, the other watches live, and you
+**Co-op doomscrolling.** Scroll reels together. One person shares their phone screen, the other watches live, and you
 react, keep a streak and collect trophies. Works with Instagram, TikTok, YouTube or any other app,
 because it shares the whole screen.
 
@@ -93,6 +93,8 @@ folder `/docs`).
 ## Known limits
 
 - iPhone can watch, react and talk, but cannot share its screen.
+- If only the picture link breaks while the chat link stays up, the watcher asks for the picture
+  again by itself (up to 4 times).
 - No TURN relay: on some mobile networks the two devices cannot reach each other directly. The app
   says so and suggests the same Wi-Fi. A TURN server can be added in `src/lib/config.ts`
   (`ICE_SERVERS`).

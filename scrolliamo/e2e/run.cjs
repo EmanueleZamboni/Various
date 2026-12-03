@@ -78,6 +78,17 @@ const showChrome = async (page) => {
   const mk = async (label, locale) => {
     const ctx = await browser.newContext({ viewport: { width: 412, height: 892 }, deviceScaleFactor: 1, locale, permissions: ['camera', 'microphone'] })
     await ctx.addInitScript(fakeScreen)
+    // Keep every connection reachable, so a test can break one on purpose.
+    await ctx.addInitScript(() => {
+      const Real = window.RTCPeerConnection
+      window.__pcs = []
+      window.RTCPeerConnection = function (cfg) {
+        const pc = new Real(cfg)
+        window.__pcs.push(pc)
+        return pc
+      }
+      window.RTCPeerConnection.prototype = Real.prototype
+    })
     const page = await ctx.newPage()
     page.on('console', (m) => (m.type() === 'error' || m.type() === 'warning' || process.env.VERBOSE) && console.log(`    [${label}] ${m.type()}: ${m.text()}`))
     page.on('pageerror', (e) => console.log(`    [${label}] PAGEERROR: ${e.message}`))
@@ -303,6 +314,7 @@ const showChrome = async (page) => {
     if (fa.pair !== fb.pair) throw new Error('pair changed')
     if (fa.reels !== fb.reels || fa.syncs !== fb.syncs) throw new Error(`stats diverged: ${fa.reels}/${fb.reels} ${fa.syncs}/${fb.syncs}`)
   })
+  let b2
   await step('B drops without warning mid-session, comes back, and the video resumes by itself', async () => {
     await a.click('#share')
     await until(() => playing(b, '#screen-video'), 'video before the drop', 20000)
@@ -312,7 +324,7 @@ const showChrome = async (page) => {
       WebSocket.prototype.send = () => {}
     })
     await b.close()
-    const b2 = await B.ctx.newPage()
+    b2 = await B.ctx.newPage()
     await b2.goto(query())
     await b2.waitForSelector('#home')
     await until(async () => (await state(a)).status === 'waiting' && (await state(a)).sharing === 'me', 'A noticed the drop and kept sharing', 45000)
@@ -320,6 +332,16 @@ const showChrome = async (page) => {
     await b2.click('[data-friend]', { force: true })
     await until(async () => (await state(b2)).sharing === 'peer', 'B viewing again', 25000)
     await until(() => playing(b2, '#screen-video'), 'video after coming back', 20000)
+  })
+  await step('only the picture link breaks (chat still up): the watcher asks again and the picture comes back', async () => {
+    const before = await a.evaluate(() => {
+      const pcs = window.__pcs
+      pcs[pcs.length - 1].close() // the newest connection on the sharer is the one carrying the screen
+      return pcs.length
+    })
+    await until(() => a.evaluate((n) => window.__pcs.length > n, before), 'the sharer sending the picture again', 40000)
+    await until(() => playing(b2, '#screen-video'), 'picture back on the watcher', 20000)
+    if ((await state(a)).status !== 'connected' || (await state(b2)).status !== 'connected') throw new Error('the chat link should never have dropped')
   })
   await step('two phones on networks that block direct links get a clear hint instead of spinning forever', async () => {
     // Force "no usable path" on both sides.

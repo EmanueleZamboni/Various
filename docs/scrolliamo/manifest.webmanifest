@@ -1,7 +1,7 @@
 {
   "name": "Scrolliamo",
   "short_name": "Scrolliamo",
-  "description": "Scroll reels together, on two phones at once.",
+  "description": "Co-op doomscrolling. Scroll reels together, on two phones at once.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

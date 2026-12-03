@@ -3,7 +3,7 @@ import { useStore } from './store'
 type Dict = Record<string, string>
 
 const en: Dict = {
-  'app.tagline': 'Scroll reels together',
+  'app.tagline': 'Co-op doomscrolling',
   'ob.title': "Who's scrolling?",
   'ob.sub': "Pick a face and a name. That's the whole sign-up.",
   'ob.name': 'Your name',
@@ -28,7 +28,7 @@ const en: Dict = {
   'inv.sub': 'Send the link, show the QR or read out the code.',
   'inv.share': 'Send link',
   'inv.code': 'Room code',
-  'inv.msg': 'Scroll reels with me on Scrolliamo 👀 Room code: {code}',
+  'inv.msg': 'Co-op doomscrolling? 👀 Join me on Scrolliamo. Room code: {code}',
   'inv.nudge': "I'm on Scrolliamo, come scroll with me 👀",
   'code.title': 'Enter the code',
   'code.sub': 'The 6 characters your friend sees on their screen.',
@@ -155,7 +155,7 @@ const en: Dict = {
 }
 
 const it: Dict = {
-  'app.tagline': 'Scrollate i reel insieme',
+  'app.tagline': 'Co-op doomscrolling',
   'ob.title': 'Chi scrolla?',
   'ob.sub': 'Scegli una faccia e un nome. La registrazione è tutta qui.',
   'ob.name': 'Il tuo nome',
@@ -180,7 +180,7 @@ const it: Dict = {
   'inv.sub': 'Manda il link, mostra il QR o detta il codice.',
   'inv.share': 'Manda il link',
   'inv.code': 'Codice stanza',
-  'inv.msg': 'Scrolliamo i reel insieme? 👀 Codice stanza: {code}',
+  'inv.msg': 'Co-op doomscrolling? 👀 Entra su Scrolliamo. Codice stanza: {code}',
   'inv.nudge': 'Sono su Scrolliamo, vieni a scrollare con me 👀',
   'code.title': 'Scrivi il codice',
   'code.sub': 'I 6 caratteri che il tuo amico vede sul suo schermo.',

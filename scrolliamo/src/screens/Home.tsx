@@ -8,7 +8,7 @@ import { useStore, type Friend } from '../lib/store'
 import { inviteNew, openRoom, openSheet } from '../lib/ui'
 import { installUpdate, useUpdate } from '../lib/update'
 import { addDays, dayKey, streakOf } from '../lib/util'
-import { Avatar, bouncy, Btn, IconBtn, Logo, StreakChip } from '../ui/bits'
+import { Avatar, bouncy, Brand, Btn, IconBtn, StreakChip } from '../ui/bits'
 
 function lastLine(f: Friend): string {
   if (!f.days.length) return t('home.never')
@@ -77,10 +77,7 @@ export function Home() {
   return (
     <motion.div className="screen" id="home" initial={{ opacity: 0, x: -24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -24 }} transition={{ duration: 0.22 }}>
       <div className="row" style={{ justifyContent: 'space-between', marginBottom: 20 }}>
-        <div className="row" style={{ gap: 10 }}>
-          <Logo size={36} />
-          <span className="wordmark">scrolliamo</span>
-        </div>
+        <Brand />
         <motion.button id="me" whileTap={{ scale: 0.88 }} transition={bouncy} onClick={() => openSheet({ kind: 'me' })}>
           <Avatar emoji={me.emoji} color={me.color} size={46} />
         </motion.button>

@@ -5,7 +5,7 @@ import { randomIdentity, t } from '../lib/i18n'
 import { haptic } from '../lib/platform'
 import { useStore } from '../lib/store'
 import { uid } from '../lib/util'
-import { Avatar, bouncy, Btn, Logo } from '../ui/bits'
+import { Avatar, bouncy, Brand, Btn } from '../ui/bits'
 
 export function ProfileEditor(p: { name: string; emoji: string; color: number; onChange: (v: { name?: string; emoji?: string; color?: number }) => void }) {
   return (
@@ -62,9 +62,8 @@ export function Onboarding({ joining }: { joining: boolean }) {
   const done = () => useStore.getState().setMe({ id: uid(12), name: v.name.trim() || seed.name, emoji: v.emoji, color: v.color })
   return (
     <motion.div className="screen" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, scale: 0.96 }}>
-      <div className="row" style={{ justifyContent: 'center', gap: 10 }}>
-        <Logo size={34} />
-        <span className="wordmark">scrolliamo</span>
+      <div className="row" style={{ justifyContent: 'center' }}>
+        <Brand />
       </div>
       <div className="scroll">
         <div className="center" style={{ padding: '22px 0 20px', gap: 14 }}>

@@ -148,6 +148,27 @@ p {
   font-size: 22px;
   letter-spacing: -0.04em;
 }
+.brand {
+  text-align: left;
+}
+.brand .wordmark {
+  display: block;
+  line-height: 1;
+}
+.claim {
+  display: block;
+  margin-top: 4px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+  background: var(--grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
 
 /* ── buttons ───────────────────────────────────────── */
 .btn {

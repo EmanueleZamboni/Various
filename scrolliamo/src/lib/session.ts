@@ -118,6 +118,9 @@ let publisher: ScreenPublisher | null = null
 let mySid = ''
 let viewer: ScreenViewer | null = null
 let viewerSid = ''
+// The picture travels on its own link. If that link alone breaks, the watcher asks for it again.
+let viewerRetries = 0
+let viewerTimer: ReturnType<typeof setTimeout> | null = null
 
 let camTrack: MediaStreamTrack | null = null
 let micTrack: MediaStreamTrack | null = null
@@ -502,6 +505,7 @@ async function onData(l: Link, m: Data) {
     case 'media':
       return set({ peerCam: !!m.cam, peerMic: !!m.mic })
     case 'share':
+      viewerRetries = 0
       if (m.on) {
         if (get().sharing === 'me') {
           await stopCapture()
@@ -518,17 +522,35 @@ async function onData(l: Link, m: Data) {
       viewer?.close()
       viewerSid = String(m.sid)
       const sid = viewerSid
+      const watch = (ms: number) => {
+        if (viewerTimer) clearTimeout(viewerTimer)
+        viewerTimer = setTimeout(() => {
+          if (viewer !== v || v.state === 'connected' || viewerRetries >= 4) return
+          viewerRetries++
+          send({ t: 'sr', sid })
+        }, ms)
+      }
       const v = new ScreenViewer(
         (stream) => viewer === v && set({ remoteScreen: stream }),
         (ice) => send({ t: 'si', sid, c: ice }),
-        () => {},
+        (state) => {
+          if (viewer !== v) return
+          if (state === 'connected') viewerRetries = 0
+          else if (state === 'failed') watch(0)
+          else if (state === 'disconnected') watch(4000)
+        },
       )
       viewer = v
+      watch(9000)
       set({ sharing: 'peer' })
       const sdp = await v.accept(String(m.sdp))
       if (viewer === v) send({ t: 'sa', sid, sdp })
       return
     }
+    case 'sr':
+      // The watcher lost the picture (or never got it): send it again on a fresh link.
+      if (m.sid === mySid && get().sharing === 'me') await offerScreen()
+      return
     case 'sa':
       if (m.sid === mySid) await publisher?.setAnswer(l.peerId, String(m.sdp))
       return

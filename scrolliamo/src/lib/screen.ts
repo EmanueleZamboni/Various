@@ -182,6 +182,10 @@ export class ScreenViewer {
     else await this.pc.addIceCandidate(ice).catch(() => {})
   }
 
+  get state(): RTCPeerConnectionState {
+    return this.pc.connectionState
+  }
+
   close() {
     this.pc.ontrack = null
     this.pc.onconnectionstatechange = null
