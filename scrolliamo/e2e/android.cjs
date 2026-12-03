@@ -119,9 +119,11 @@ const frames = (page, sel) =>
   const tapSystem = async (patterns, timeout = 20000, optional = false) => {
     const t0 = Date.now()
     let lastTexts = []
+    let lastSaid = ''
     while (Date.now() - t0 < timeout) {
-      await sh('rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; true')
+      const said = await sh('rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml 2>&1 | tail -1; true')
       const xml = await sh('cat /sdcard/ui.xml 2>/dev/null; true')
+      if (!xml) lastSaid = said
       const nodes = [...xml.matchAll(/<node [^>]*>/g)].map((m) => ({
         text: /text="([^"]*)"/.exec(m[0])?.[1] ?? '',
         id: /resource-id="([^"]*)"/.exec(m[0])?.[1] ?? '',
@@ -138,6 +140,7 @@ const frames = (page, sel) =>
       await sleep(600)
     }
     if (!optional) console.log('       (button not found; the screen shows:', lastTexts.slice(0, 25).join(' / ') || 'nothing readable', ')')
+    else if (lastSaid) console.log('       (Android could not describe the screen:', lastSaid.slice(0, 120), ')')
     return null
   }
   // A real finger tap on an element of the app (goes through Android's touch input, like a person).
@@ -238,6 +241,70 @@ const frames = (page, sel) =>
   v.on('console', (m) => (m.type() === 'error' || m.type() === 'warning') && console.log(`    [friend] ${m.type()}: ${m.text()}`))
   let page
   let code
+  // Android's "describe the screen" tool gives up while a timer is ticking on screen, and the call
+  // notification has one. Its buttons are found by their look instead: the hang-up is the only bright red pill,
+  // and "Stop sharing" is the pill right next to it.
+  const tools = await ctx.newPage()
+  // (runs inside a browser page: it only reads the pixels of a screenshot)
+  const findRedPill = async ([b64, mime]) => {
+    const img = new Image()
+    img.src = `data:${mime};base64,${b64}`
+    await img.decode()
+    const c = document.createElement('canvas')
+    c.width = img.width
+    c.height = img.height
+    const g = c.getContext('2d')
+    g.drawImage(img, 0, 0)
+    const d = g.getImageData(0, 0, c.width, c.height).data
+    const red = (x, y) => {
+      const i = (y * c.width + x) * 4
+      return d[i] > 180 && d[i + 1] < 95 && d[i + 2] < 95
+    }
+    const rows = []
+    for (let y = 0; y < c.height; y++) {
+      let n = 0
+      for (let x = 0; x < c.width; x += 2) if (red(x, y)) n++
+      rows.push(n)
+    }
+    const peak = Math.max(...rows)
+    if (peak < 40) return null
+    let y1 = rows.indexOf(peak)
+    let y2 = y1
+    while (y1 > 0 && rows[y1 - 1] > peak / 4) y1--
+    while (y2 < c.height - 1 && rows[y2 + 1] > peak / 4) y2++
+    const mid = Math.round((y1 + y2) / 2)
+    // The widest run of red across the pill (the white icon and letters leave gaps of a few pixels).
+    let best = null
+    let start = -1
+    let last = -1
+    for (let x = 0; x < c.width; x++) {
+      if (!(red(x, y1 + 3) || red(x, mid) || red(x, y2 - 3))) continue
+      if (start < 0 || x - last > 40) start = x
+      last = x
+      if (!best || last - start > best.x2 - best.x1) best = { x1: start, x2: last }
+    }
+    if (!best || best.x2 - best.x1 < 60 || y2 - y1 < 20) return null
+    return { x1: best.x1, x2: best.x2, y1, y2, width: c.width, height: c.height }
+  }
+  const redPill = async () => tools.evaluate(findRedPill, [(await device.screenshot()).toString('base64'), 'image/png'])
+  const tapByLook = async (which, timeout = 12000) => {
+    const t0 = Date.now()
+    while (Date.now() - t0 < timeout) {
+      const found = await redPill().catch(() => null)
+      // Only a wide pill counts (the app's own End button and red app icons have another shape).
+      const shape = found ? (found.x2 - found.x1) / (found.y2 - found.y1) : 0
+      const p = found && shape > 2.4 && shape < 5 && found.x2 - found.x1 > found.width * 0.18 ? found : null
+      if (p) {
+        const w = p.x2 - p.x1
+        const x = Math.round(which === 'hang up' ? (p.x1 + p.x2) / 2 : p.x2 + w * 0.6)
+        const y = Math.round((p.y1 + p.y2) / 2)
+        await sh(`input tap ${x} ${y}`)
+        return `"${which}" found by its look, tapped at ${x},${y} (red pill ${p.x1}-${p.x2} x ${p.y1}-${p.y2})`
+      }
+      await sleep(700)
+    }
+    return null
+  }
   // The app window can be rebuilt (Android closes it together with the floating window): find the live one again.
   const livePage = async (timeout = 45000) => {
     const alive = async (p) => {
@@ -470,7 +537,7 @@ const frames = (page, sel) =>
     await sh('cmd statusbar expand-notifications')
     await sleep(1500)
     await phoneShot('a12-notification')
-    const tapped = await tapSystem([/^stop sharing$/i, /^stop$/i], 12000)
+    const tapped = (await tapSystem([/^stop sharing$/i, /^stop$/i], 4000, true)) || (await tapByLook('stop sharing'))
     console.log('       notification button tapped:', tapped)
     await sh('cmd statusbar collapse; true')
     await until(async () => (await state(page)).sharing === 'none' && (await state(v)).sharing === 'none', 'sharing stopped on both', 15000)
@@ -514,7 +581,7 @@ const frames = (page, sel) =>
     await sh('cmd statusbar expand-notifications')
     await sleep(1500)
     await phoneShot('a14-call-notification')
-    const tapped = await tapSystem([/^hang ?up$/i, /^end call$/i], 12000)
+    const tapped = (await tapSystem([/^hang ?up$/i, /^end call$/i], 4000, true)) || (await tapByLook('hang up'))
     console.log('       notification button tapped:', tapped)
     await sh('cmd statusbar collapse; true')
     await until(async () => (await state(v)).status === 'waiting', 'the friend sees the call ended', 15000)
