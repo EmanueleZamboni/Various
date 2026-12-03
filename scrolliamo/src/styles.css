@@ -1027,6 +1027,22 @@ p {
   height: 100%;
   object-fit: cover;
 }
+.pipview video.mirror {
+  transform: scaleX(-1);
+}
+.pipview .me {
+  position: absolute;
+  right: 5vmin;
+  bottom: 5vmin;
+  width: 40vmin;
+  height: 40vmin;
+  border-radius: 50%;
+  overflow: hidden;
+  background: #1c1426;
+  border: 1.5vmin solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 2vmin 8vmin rgba(0, 0, 0, 0.55);
+  z-index: 1;
+}
 .pipview .p {
   font-size: 30vmin;
 }

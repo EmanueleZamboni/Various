@@ -419,6 +419,15 @@ const frames = (page, sel) =>
   await step('leaving the app in Apart mode shrinks it to a floating window', async () => {
     await sh('input keyevent KEYCODE_HOME')
     await until(async () => (await state(page)).pip, 'picture-in-picture active', 15000)
+    await until(
+      () =>
+        page.evaluate(() => {
+          const el = document.querySelector('#pip-me video')
+          return !!el && el.videoWidth > 0 && !el.paused
+        }),
+      'own face shown in the floating window',
+      15000,
+    )
     await sleep(1200)
     await phoneShot('a11-floating-window')
     const wiggle = setInterval(() => void sh('input swipe 800 1500 200 1500 250').catch(() => {}), 900)

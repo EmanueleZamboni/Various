@@ -580,7 +580,13 @@ function PipView() {
   const s = useSession()
   return (
     <div className="pipview" id="pip">
-      {s.peerCam && s.remoteCam ? <Stream stream={s.remoteCam} /> : <span className="p">{s.peer?.emoji ?? '👀'}</span>}
+      {s.peerCam && s.remoteCam ? <Stream stream={s.remoteCam} className="them" /> : <span className="p">{s.peer?.emoji ?? '👀'}</span>}
+      {/* Your own face too, like in any video call: you want to see what you are sending. */}
+      {s.camOn && s.localCam && (
+        <div className="me" id="pip-me">
+          <Stream stream={s.localCam} mirror />
+        </div>
+      )}
       <ReactionLayer />
     </div>
   )

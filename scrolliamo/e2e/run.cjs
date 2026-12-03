@@ -253,6 +253,18 @@ const showChrome = async (page) => {
   })
 
   console.log('Stats, streak and trophies')
+  await step('the floating window (Android, while in another app) shows the friend and your own face', async () => {
+    // At this point B is the one sharing, with the camera on. The real window is made by Android;
+    // here the same view is drawn in a window of that shape.
+    await b.setViewportSize({ width: 270, height: 360 })
+    await b.evaluate(() => window.__scrl.useSession.setState({ pip: true }))
+    await until(() => playing(b, '#pip video.them'), 'friend in the floating window', 10000)
+    await until(() => playing(b, '#pip-me video'), 'own face in the floating window', 10000)
+    await b.waitForTimeout(300)
+    await shot(b, '13b-floating-window')
+    await b.evaluate(() => window.__scrl.useSession.setState({ pip: false }))
+    await b.setViewportSize({ width: 412, height: 892 })
+  })
   await step('30 seconds together counts as a session and starts the streak', async () => {
     await until(async () => (await state(a)).secs >= 31, '31s of scrolling', 45000)
     const today = await a.evaluate(() => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` })
