@@ -114,15 +114,13 @@ async function step(name, fn) {
   })
   await step('iPhone opens the invite link: the app starts without errors', async () => {
     await phone.goto(query(`#/j/${code}`))
-    await phone.waitForSelector('#ob-go', { timeout: 20000 })
+    // The link (or the QR code) drops the iPhone straight into the room: no sign-up screen.
+    await phone.waitForSelector('#lobby', { timeout: 20000 })
     console.log('       engine:', await phone.evaluate(() => navigator.userAgent))
     console.log('       can talk directly (WebRTC):', await phone.evaluate(() => typeof RTCPeerConnection !== 'undefined'))
     await phone.waitForTimeout(500)
-    await phone.screenshot({ path: path.join(OUT, 's01-iphone-onboarding.png') })
+    await phone.screenshot({ path: path.join(OUT, 's01-iphone-joined.png') })
     if (errors.length) throw new Error('page errors: ' + errors.join(' / '))
-    await phone.fill('#name', 'iPhone')
-    await phone.click('#ob-go')
-    await phone.waitForSelector('#lobby', { timeout: 15000 })
   })
   await step('iPhone and host connect', async () => {
     try {

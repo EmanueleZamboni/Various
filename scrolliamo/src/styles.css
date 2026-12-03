@@ -208,6 +208,26 @@ p {
   color: #ff8094;
   border: 1px solid rgba(255, 70, 90, 0.3);
 }
+/* The hang-up button: the one control nobody should have to look for. */
+.end {
+  width: 46px;
+  height: 46px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: none;
+  background: #ff3b4e;
+  color: #fff;
+  font-weight: 800;
+  font-size: 15px;
+  box-shadow: 0 8px 22px rgba(255, 59, 78, 0.38);
+}
+.end.wide {
+  width: auto;
+  padding: 0 18px 0 14px;
+}
 .btn.small {
   min-height: 44px;
   padding: 0 18px;
@@ -824,7 +844,7 @@ p {
 .toasts {
   position: absolute;
   /* Below any question card that is waiting for an answer (see Banners in Session.tsx). */
-  top: max(calc(var(--sat) + 10px), calc(var(--banners, 0px) + 8px));
+  top: max(calc(var(--sat) + 10px + var(--topbar, 0px)), calc(var(--banners, 0px) + 8px));
   transition: top 0.25s ease;
   left: 14px;
   right: 14px;

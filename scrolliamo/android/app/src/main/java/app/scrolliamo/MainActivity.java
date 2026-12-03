@@ -1,16 +1,20 @@
 package app.scrolliamo;
 
 import android.app.PictureInPictureParams;
+import android.app.RemoteAction;
 import android.content.res.Configuration;
+import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
 import android.util.Rational;
 import com.getcapacitor.BridgeActivity;
+import java.util.Collections;
 
 public class MainActivity extends BridgeActivity {
 
     private boolean pipEnabled;
+    private String pipEndLabel = "End call";
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -20,6 +24,12 @@ public class MainActivity extends BridgeActivity {
 
     private PictureInPictureParams pipParams(boolean autoEnter) {
         PictureInPictureParams.Builder b = new PictureInPictureParams.Builder().setAspectRatio(new Rational(3, 4));
+        // A hang-up button right on the floating window (it shows when you tap the window).
+        b.setActions(
+            Collections.singletonList(
+                new RemoteAction(Icon.createWithResource(this, R.drawable.ic_call_end), pipEndLabel, pipEndLabel, ScreenShareService.hangUpIntent(this))
+            )
+        );
         if (Build.VERSION.SDK_INT >= 31) {
             b.setAutoEnterEnabled(autoEnter);
             b.setSeamlessResizeEnabled(false);
@@ -27,8 +37,9 @@ public class MainActivity extends BridgeActivity {
         return b.build();
     }
 
-    void setPipEnabled(boolean enabled) {
+    void setPipEnabled(boolean enabled, String endLabel) {
         pipEnabled = enabled;
+        if (endLabel != null && !endLabel.isEmpty()) pipEndLabel = endLabel;
         if (Build.VERSION.SDK_INT >= 26) {
             try {
                 setPictureInPictureParams(pipParams(enabled));

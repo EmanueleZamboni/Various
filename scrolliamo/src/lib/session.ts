@@ -120,6 +120,8 @@ let viewer: ScreenViewer | null = null
 let viewerSid = ''
 // The picture travels on its own link. If that link alone breaks, the watcher asks for it again.
 let viewerRetries = 0
+/** Addresses of a screen link whose offer has not arrived yet (the phone app sends them the instant it has them). */
+let earlyScreenIce: { sid: string; c: IceJson }[] = []
 let viewerTimer: ReturnType<typeof setTimeout> | null = null
 
 let camTrack: MediaStreamTrack | null = null
@@ -450,6 +452,7 @@ function dropLink(restart: boolean) {
   }
   viewer?.close()
   viewer = null
+  earlyScreenIce = []
   publisher?.closePeer(l.peerId)
   const s = get()
   set({
@@ -541,6 +544,7 @@ async function onData(l: Link, m: Data) {
         },
       )
       viewer = v
+      for (const e of earlyScreenIce.splice(0)) if (e.sid === sid) void v.addIce(e.c)
       watch(9000)
       set({ sharing: 'peer' })
       const sdp = await v.accept(String(m.sdp))
@@ -557,6 +561,12 @@ async function onData(l: Link, m: Data) {
     case 'si':
       if (m.sid === mySid && get().sharing === 'me') await publisher?.addIce(l.peerId, m.c as IceJson)
       else if (m.sid === viewerSid) await viewer?.addIce(m.c as IceJson)
+      else {
+        // They overtook their offer. Dropping them left the watcher blind to the sharer's real addresses:
+        // a call that works with a black screen. Keep them for the offer that follows.
+        earlyScreenIce.push({ sid: String(m.sid), c: m.c as IceJson })
+        if (earlyScreenIce.length > 40) earlyScreenIce.shift()
+      }
       return
     case 'turn':
       if (m.a === 'ask' && get().sharing === 'me') {
@@ -668,6 +678,8 @@ export async function startShare() {
       title: t('notif.title'),
       text: t('notif.text', { name: s.peer?.name ?? '' }),
       stopLabel: t('notif.stop'),
+      endLabel: t('notif.end'),
+      person: s.peer?.name ?? 'Scrolliamo',
     })
     if (!link?.alive) return void (await stopCapture())
     if (get().sharing === 'peer') {
@@ -710,6 +722,9 @@ export async function stopShare() {
   send({ t: 'share', on: false })
   syncNative()
 }
+
+/** Watcher: where the picture is stuck, when it does not show up. */
+export const screenHealth = () => viewer?.health() ?? Promise.resolve(null)
 
 /** Viewer: "can I scroll now?" */
 export function askTurn() {
@@ -837,7 +852,7 @@ function syncNative() {
   }
   const s = get()
   // While sharing in apart mode, leaving the app shrinks it to a floating window with the other face.
-  void Native.setPip({ enabled: s.sharing === 'me' && s.mode === 'far' && !!link?.alive }).catch(() => {})
+  void Native.setPip({ enabled: s.sharing === 'me' && s.mode === 'far' && !!link?.alive, endLabel: t('notif.end') }).catch(() => {})
   void Native.keepAwake({ on: s.sharing === 'peer' }).catch(() => {})
 }
 

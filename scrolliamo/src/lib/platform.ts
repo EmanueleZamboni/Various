@@ -19,13 +19,15 @@ export interface ScreenSharePlugin {
     title: string
     text: string
     stopLabel: string
+    endLabel: string
+    person: string
   }): Promise<{ width: number; height: number }>
   createOffer(opts: { peerId: string }): Promise<{ sdp: string }>
   setAnswer(opts: { peerId: string; sdp: string }): Promise<void>
   addIceCandidate(opts: NativeIce): Promise<void>
   closePeer(opts: { peerId: string }): Promise<void>
   stop(): Promise<void>
-  setPip(opts: { enabled: boolean }): Promise<void>
+  setPip(opts: { enabled: boolean; endLabel: string }): Promise<void>
   keepAwake(opts: { on: boolean }): Promise<void>
   listApps(): Promise<{ apps: NativeApp[] }>
   openApp(opts: { id: string }): Promise<void>
@@ -34,6 +36,7 @@ export interface ScreenSharePlugin {
   addListener(event: 'stopped', cb: (e: { reason: string }) => void): Promise<PluginListenerHandle>
   addListener(event: 'peerState', cb: (e: { peerId: string; state: string }) => void): Promise<PluginListenerHandle>
   addListener(event: 'pip', cb: (e: { active: boolean }) => void): Promise<PluginListenerHandle>
+  addListener(event: 'hangup', cb: () => void): Promise<PluginListenerHandle>
 }
 
 export const Native = registerPlugin<ScreenSharePlugin>('ScreenShare')

@@ -16,7 +16,9 @@ const query = (hash = '') =>
   `${BASE}?e2e=true${REAL ? '' : '&brokers=' + encodeURIComponent(JSON.stringify(['ws://localhost:1884']))}${hash}`
 
 const results = []
+const ONLY = process.env.ONLY // run just the (self-contained) steps whose name holds this text
 async function step(name, fn) {
+  if (ONLY && !name.includes(ONLY)) return
   const t0 = Date.now()
   try {
     await fn()
@@ -119,20 +121,32 @@ const showChrome = async (page) => {
     await a.waitForTimeout(700)
     await shot(a, '03-waiting-room')
   })
-  await step('B: opens the invite link, one tap to join', async () => {
+  let bName = ''
+  await step('B: opens the invite link (the same one the QR holds) and lands straight in the room, no sign-up', async () => {
     await b.goto(query('#/j/' + code))
-    await b.waitForSelector('#ob-go')
-    await b.fill('#name', 'Giulia')
-    await shot(b, '04-join-onboarding')
-    await b.click('#ob-go')
     await b.waitForSelector('#session')
+    if (await b.$('#ob-go')) throw new Error('a sign-up screen got in the way')
+    bName = await b.evaluate(() => window.__scrl.useStore.getState().me.name)
+    if (!bName) throw new Error('no name was given to the newcomer')
+    await b.waitForTimeout(500)
+    await shot(b, '04-joined-by-link')
   })
   await step('A and B connect directly', async () => {
     await until(async () => (await state(a)).status === 'connected' && (await state(b)).status === 'connected', 'both connected', 25000)
     const sa = await state(a)
     const sb = await state(b)
-    if (sa.peer !== 'Giulia' || sb.peer !== 'Ema') throw new Error(`names: ${sa.peer}/${sb.peer}`)
-    await a.waitForTimeout(900)
+    if (sa.peer !== bName || sb.peer !== 'Ema') throw new Error(`names: ${sa.peer}/${sb.peer}`)
+    // Pop-up messages are on screen right now: none may sit on the red End button.
+    await b.evaluate(() => window.__scrl.emit('toast', { emoji: '👀', text: 'Just checking' }))
+    await b.waitForSelector('.toast')
+    await b.waitForTimeout(600)
+    const over = await b.evaluate(() => {
+      const q = document.querySelector('#end').getBoundingClientRect()
+      return [...document.querySelectorAll('.trophy, .toast')].map((el) => el.getBoundingClientRect()).filter((r) => r.top < q.bottom && r.bottom > q.top && r.left < q.right && r.right > q.left).length
+    })
+    await shot(b, '04b-end-stays-free')
+    if (over) throw new Error(`${over} popup(s) cover the End button`)
+    await a.waitForTimeout(400)
     await shot(a, '05-together')
   })
   await step('both saved each other as friends with the same private key', async () => {
@@ -283,8 +297,9 @@ const showChrome = async (page) => {
   await step('B stops and leaves, A goes back to waiting', async () => {
     await b.click('#stop')
     await until(async () => (await state(a)).sharing === 'none', 'A sees share stopped')
-    await b.click('#close')
-    await b.click('#leave-yes')
+    await b.waitForTimeout(400)
+    await shot(b, '13c-end-button')
+    await b.click('#end') // one tap on the red button, no question asked
     await b.waitForSelector('#home')
     await until(async () => (await state(a)).status === 'waiting', 'A waiting')
     await b.waitForTimeout(700)
@@ -294,8 +309,7 @@ const showChrome = async (page) => {
     await b.waitForSelector('.friend.waiting', { timeout: 15000 })
     await b.click('[data-friend]', { force: true })
     await until(async () => (await state(a)).status === 'connected' && (await state(b)).status === 'connected', 'back together', 25000)
-    await b.click('#close')
-    await b.click('#leave-yes')
+    await b.click('#end')
     await b.waitForSelector('#home')
     await until(async () => (await state(a)).status === 'waiting', 'A waiting again')
     await a.click('#close')
@@ -373,13 +387,135 @@ const showChrome = async (page) => {
     await X.page.click('#invite')
     const code = await X.page.getAttribute('#code', 'data-code')
     await Y.page.goto(query(`#/j/${code}`))
-    await Y.page.click('#ob-go')
     await X.page.waitForSelector('#stuck', { timeout: 60000 })
     await Y.page.waitForSelector('#stuck', { timeout: 20000 })
     await X.page.waitForTimeout(500)
     await shot(Y.page, '17-stuck')
     await X.ctx.close()
     await Y.ctx.close()
+  })
+  await step('the picture cannot get through (only that link is blocked): the watcher is told why and can hang up', async () => {
+    const P = await mk('P', 'en-US')
+    const Q = await mk('Q', 'en-US')
+    // On the watcher, every connection after the first (the call itself) is made unusable.
+    await Q.ctx.addInitScript(() => {
+      const Spy = window.RTCPeerConnection
+      let n = 0
+      window.RTCPeerConnection = function (cfg) {
+        return new Spy(n++ === 0 ? cfg : { ...cfg, iceServers: [], iceTransportPolicy: 'relay' })
+      }
+      window.RTCPeerConnection.prototype = Spy.prototype
+    })
+    await P.page.goto(query())
+    await P.page.click('#ob-go')
+    await P.page.click('#invite')
+    const code = await P.page.getAttribute('#code', 'data-code')
+    await Q.page.goto(query(`#/j/${code}`))
+    await until(async () => (await state(P.page)).status === 'connected' && (await state(Q.page)).status === 'connected', 'P and Q connected', 25000)
+    await P.page.click('#share')
+    await Q.page.waitForSelector('#viewing')
+    const seen = () =>
+      Q.page.evaluate(async () => ({
+        viewing: !!document.querySelector('#viewing'),
+        slow: document.querySelector('#no-picture')?.getAttribute('data-slow') ?? 'gone',
+        health: await window.__scrl.session.screenHealth(),
+        sharing: window.__scrl.useSession.getState().sharing,
+        status: window.__scrl.useSession.getState().status,
+        video: (() => {
+          const v = document.querySelector('#screen-video')
+          return v ? `${v.videoWidth}x${v.videoHeight} paused=${v.paused} ready=${v.readyState}` : 'none'
+        })(),
+      }))
+    await Q.page.waitForSelector('#tap-play', { timeout: 8000 }).catch(async (e) => {
+      throw new Error(`${e.message.split('\n')[0]} | ${JSON.stringify(await seen())}`)
+    })
+    await Q.page.waitForSelector('#why', { timeout: 20000 }).catch(async (e) => {
+      throw new Error(`${e.message.split('\n')[0]} | ${JSON.stringify(await seen())}`)
+    })
+    await Q.page.waitForTimeout(400)
+    await shot(Q.page, '18-no-picture')
+    if ((await state(Q.page)).status !== 'connected') throw new Error('the call itself should still be up')
+    await Q.page.click('#end')
+    await Q.page.waitForSelector('#home')
+    await until(async () => (await state(P.page)).status === 'waiting', 'P sees Q left')
+    await P.ctx.close()
+    await Q.ctx.close()
+  })
+  await step('the sharer sends its addresses before its video offer (as the Android app does): the picture still arrives', async () => {
+    const P = await mk('P', 'en-US')
+    const Q = await mk('Q', 'en-US')
+    // The sharer behaves like the phone app: addresses first, offer a moment later,
+    // and (like the app with a browser that hides its addresses) it cannot use what the watcher sends back.
+    await P.ctx.addInitScript(() => {
+      const Spy = window.RTCPeerConnection
+      let n = 0
+      window.RTCPeerConnection = function (cfg) {
+        const pc = new Spy(cfg)
+        if (n++ > 0) pc.addIceCandidate = () => Promise.resolve()
+        return pc
+      }
+      window.RTCPeerConnection.prototype = Spy.prototype
+      const send = RTCDataChannel.prototype.send
+      RTCDataChannel.prototype.send = function (data) {
+        if (typeof data === 'string' && data.startsWith('{"t":"so"')) setTimeout(() => send.call(this, data), 700)
+        else send.call(this, data)
+      }
+    })
+    await P.page.goto(query())
+    await P.page.click('#ob-go')
+    await P.page.click('#invite')
+    const code = await P.page.getAttribute('#code', 'data-code')
+    await Q.page.goto(query(`#/j/${code}`))
+    await until(async () => (await state(P.page)).status === 'connected' && (await state(Q.page)).status === 'connected', 'P and Q connected', 25000)
+    await P.page.click('#share')
+    await Q.page.waitForSelector('#viewing')
+    await until(
+      () =>
+        Q.page.evaluate(() => {
+          const v = document.querySelector('#screen-video')
+          return !!v && v.videoWidth >= 16 && !v.paused && !document.querySelector('#no-picture')
+        }),
+      'the picture on the watcher',
+      8000,
+    ).catch(async (e) => {
+      throw new Error(`${e.message} | ${JSON.stringify(await Q.page.evaluate(() => window.__scrl.session.screenHealth()))}`)
+    })
+    await P.ctx.close()
+    await Q.ctx.close()
+  })
+  await step('Android browser: the link goes straight into the room, and "Open in the app" carries the room code', async () => {
+    const H = await mk('H', 'en-US')
+    const ctx = await browser.newContext({
+      viewport: { width: 412, height: 892 },
+      userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+    })
+    const g = await ctx.newPage()
+    const said = []
+    g.on('console', (m) => said.push(m.text()))
+    g.on('requestfailed', (r) => said.push(r.url()))
+    g.on('request', (r) => said.push(r.url()))
+    await H.page.goto(query())
+    await H.page.click('#ob-go')
+    await H.page.click('#invite')
+    const code = await H.page.getAttribute('#code', 'data-code')
+    await g.goto(query(`#/j/${code}`))
+    await g.waitForSelector('#session')
+    if (await g.$('#landing')) throw new Error('a page asking about the app got in the way')
+    await until(async () => (await state(H.page)).status === 'connected' && (await state(g)).status === 'connected', 'host and Android browser connected', 25000)
+    await g.waitForSelector('#open-app')
+    await g.waitForTimeout(400)
+    await shot(g, '19-android-browser')
+    // The address handed to Android: the app, the room code, and the way back to this very room if the app is missing.
+    const link = await g.evaluate((c) => window.__scrl.appLink(c), code)
+    const back = decodeURIComponent((link.match(/S\.browser_fallback_url=([^;]+)/) || [])[1] || '')
+    if (!link.startsWith(`intent://j/${code}#Intent;scheme=scrolliamo;package=app.scrolliamo;`)) throw new Error('app address: ' + link)
+    if (!back.endsWith(`?noapp=1#/j/${code}`)) throw new Error('way back lost the room: ' + back)
+    await g.click('#open-app')
+    // The browser gives up its seat first, then asks Android for the app.
+    await until(async () => (await state(H.page)).status === 'waiting', 'the browser left the room for the app', 15000)
+    await until(() => said.some((x) => x.includes(`intent://j/${code}`)), 'the jump to the app', 8000)
+    await ctx.close()
+    await H.ctx.close()
   })
   await step('a third person cannot enter a full room', async () => {
     const C = await mk('C', 'en-US')

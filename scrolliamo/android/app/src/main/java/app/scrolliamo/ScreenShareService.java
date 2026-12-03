@@ -14,6 +14,7 @@ import android.os.Build;
 import android.os.IBinder;
 import android.util.Log;
 import androidx.core.app.NotificationCompat;
+import androidx.core.app.Person;
 import androidx.core.content.ContextCompat;
 
 /**
@@ -25,6 +26,8 @@ public class ScreenShareService extends Service {
     static final String ACTION_START = "app.scrolliamo.START";
     static final String ACTION_STOP = "app.scrolliamo.STOP";
     static final String ACTION_REFRESH = "app.scrolliamo.REFRESH";
+    /** The red "hang up": stop sharing AND leave the call. */
+    static final String ACTION_END = "app.scrolliamo.END";
     private static final String CHANNEL = "sharing";
     private static final int NOTIFICATION_ID = 7;
 
@@ -48,6 +51,11 @@ public class ScreenShareService extends Service {
             ScreenSharePlugin.stopFromOutside("notification");
             return START_NOT_STICKY;
         }
+        if (ACTION_END.equals(action)) {
+            ScreenSharePlugin.hangUpFromOutside();
+            if (!running) stopSelf();
+            return START_NOT_STICKY;
+        }
         if (ACTION_REFRESH.equals(action)) {
             if (running && notification != null) goForeground();
             return START_NOT_STICKY;
@@ -60,7 +68,9 @@ public class ScreenShareService extends Service {
         notification = buildNotification(
             intent.getStringExtra("title"),
             intent.getStringExtra("text"),
-            intent.getStringExtra("stopLabel")
+            intent.getStringExtra("stopLabel"),
+            intent.getStringExtra("endLabel"),
+            intent.getStringExtra("person")
         );
         final StartResult result = pending;
         pending = null;
@@ -123,7 +133,16 @@ public class ScreenShareService extends Service {
         return ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED;
     }
 
-    private Notification buildNotification(String title, String text, String stopLabel) {
+    static PendingIntent hangUpIntent(android.content.Context context) {
+        return PendingIntent.getService(
+            context,
+            2,
+            new Intent(context, ScreenShareService.class).setAction(ACTION_END),
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+        );
+    }
+
+    private Notification buildNotification(String title, String text, String stopLabel, String endLabel, String person) {
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL) == null) {
             NotificationChannel channel = new NotificationChannel(CHANNEL, "Screen sharing", NotificationManager.IMPORTANCE_LOW);
@@ -142,17 +161,32 @@ public class ScreenShareService extends Service {
             new Intent(this, ScreenShareService.class).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
         );
-        return new NotificationCompat.Builder(this, CHANNEL)
+        String safeTitle = title == null ? "Scrolliamo" : title;
+        NotificationCompat.Builder b = new NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_share)
-            .setContentTitle(title == null ? "Scrolliamo" : title)
+            .setContentTitle(safeTitle)
             .setContentText(text == null ? "" : text)
             .setColor(0xFFFF4D8D)
             .setOngoing(true)
+            .setWhen(System.currentTimeMillis())
+            .setUsesChronometer(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setContentIntent(open)
-            .addAction(0, stopLabel == null ? "Stop" : stopLabel, stop)
-            .build();
+            .addAction(0, stopLabel == null ? "Stop sharing" : stopLabel, stop);
+        PendingIntent end = hangUpIntent(this);
+        if (Build.VERSION.SDK_INT >= 31) {
+            // Android's own "ongoing call" look: the friend's name, a red hang-up button, and a call
+            // mark in the status bar while you are in another app.
+            try {
+                Person who = new Person.Builder().setName(person == null || person.isEmpty() ? "Scrolliamo" : person).setImportant(true).build();
+                b.setContentText(safeTitle).setStyle(NotificationCompat.CallStyle.forOngoingCall(who, end));
+                return b.build();
+            } catch (Throwable t) {
+                Log.w(RtcEngine.TAG, "call style not available, using plain buttons", t);
+            }
+        }
+        return b.addAction(0, endLabel == null ? "End call" : endLabel, end).build();
     }
 
     @Override

@@ -6,9 +6,12 @@ import { isAndroidApp, Native } from './platform'
 
 export type IceJson = { candidate: string; sdpMid: string | null; sdpMLineIndex: number | null }
 
+/** Texts for Android's notification while sharing: what it says and what its buttons are called. */
+export type ShareLabels = { title: string; text: string; stopLabel: string; endLabel: string; person: string }
+
 export interface ScreenPublisher {
   /** Asks the user for permission and starts capturing. Rejects if the user says no. */
-  start(labels: { title: string; text: string; stopLabel: string }): Promise<void>
+  start(labels: ShareLabels): Promise<void>
   createOffer(peerId: string): Promise<string>
   setAnswer(peerId: string, sdp: string): Promise<void>
   addIce(peerId: string, ice: IceJson): Promise<void>
@@ -104,7 +107,7 @@ class NativePublisher implements ScreenPublisher {
     await Native.addListener('stopped', () => this.onEnded())
   }
 
-  async start(labels: { title: string; text: string; stopLabel: string }) {
+  async start(labels: ShareLabels) {
     await this.wire()
     await Native.start({
       iceServers: ICE_SERVERS.map((s) => ({
@@ -184,6 +187,24 @@ export class ScreenViewer {
 
   get state(): RTCPeerConnectionState {
     return this.pc.connectionState
+  }
+
+  /** Where the picture is stuck, if it is: no link, no data, or data that cannot be shown. */
+  async health(): Promise<{ state: string; kb: number; frames: number; codec: string }> {
+    const out = { state: this.pc.connectionState as string, kb: 0, frames: 0, codec: '' }
+    try {
+      const stats = await this.pc.getStats()
+      stats.forEach((r) => {
+        if (r.type !== 'inbound-rtp' || r.kind !== 'video') return
+        out.kb = Math.round((r.bytesReceived ?? 0) / 1024)
+        out.frames = r.framesDecoded ?? 0
+        const c = r.codecId ? stats.get(r.codecId) : null
+        out.codec = String(c?.mimeType ?? '').replace('video/', '')
+      })
+    } catch {
+      /* stats are only used to explain a problem */
+    }
+    return out
   }
 
   close() {

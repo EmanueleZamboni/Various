@@ -41,6 +41,9 @@ account. It is not built.
   MediaProjection + a foreground service + libwebrtc. It keeps running while you are in Instagram.
   In Apart mode the app shrinks to a floating window that shows your friend.
 - **Identity**: a random id, a name and an emoji stored on the device. Nothing to sign up for.
+  An invite link or QR code drops a newcomer straight into the room with a random name they can change later.
+- **Ending a call**: one tap on the red End button, always on screen. While sharing from the Android app,
+  the notification is an "ongoing call" (status bar mark, red hang-up) and the floating window has a hang-up too.
 - **Friends, streaks, stats, trophies**: stored on each phone and merged when two friends connect
   (`src/lib/game.ts`, `src/lib/store.ts`).
 

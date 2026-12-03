@@ -1,0 +1,2 @@
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/web-wdPulf_u.js","assets/index-bauPmDOu.js","assets/index-CmRsGd9Y.css"])))=>i.map(i=>d[i]);
+import{r as e,t}from"./index-bauPmDOu.js";var n=e(`App`,{web:()=>t(()=>import(`./web-wdPulf_u.js`).then(e=>new e.AppWeb),__vite__mapDeps([0,1,2]))});export{n as App};

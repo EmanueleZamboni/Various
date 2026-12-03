@@ -238,6 +238,35 @@ const frames = (page, sel) =>
   v.on('console', (m) => (m.type() === 'error' || m.type() === 'warning') && console.log(`    [friend] ${m.type()}: ${m.text()}`))
   let page
   let code
+  // The app window can be rebuilt (Android closes it together with the floating window): find the live one again.
+  const livePage = async (timeout = 45000) => {
+    const alive = async (p) => {
+      try {
+        return !!p && !p.isClosed() && (await Promise.race([p.evaluate(() => !!window.__scrl), sleep(4000).then(() => false)]))
+      } catch {
+        return false
+      }
+    }
+    const t0 = Date.now()
+    let restarted = false
+    while (Date.now() - t0 < timeout) {
+      for (const p of [...new Set([page, ...page.context().pages()])].reverse()) if (await alive(p)) return p
+      for (const w of device.webViews().filter((w) => w.pkg() === PKG)) {
+        const p = await Promise.race([w.page().catch(() => null), sleep(4000).then(() => null)])
+        if (await alive(p)) return p
+      }
+      if (!restarted && Date.now() - t0 > 15000) {
+        // Last resort: a fresh start of the app gives a web view the test tools can see for sure.
+        restarted = true
+        console.log('       (app window not reachable by the test tools: starting the app afresh)')
+        await sh(`am force-stop ${PKG}`)
+        await sleep(1500)
+        await sh(`am start -n ${PKG}/.MainActivity`)
+      }
+      await sleep(1000)
+    }
+    throw new Error('could not reach the app window again')
+  }
 
   console.log('App start')
   await step('the app opens and shows onboarding', async () => {
@@ -273,10 +302,7 @@ const frames = (page, sel) =>
     code = await page.getAttribute('#code', 'data-code')
     await sleep(700)
     await phoneShot('a03-invite')
-    await v.goto(`${BASE}?e2e=true#/j/${code}`)
-    await v.waitForSelector('#ob-go')
-    await v.fill('#name', 'Friend')
-    await v.click('#ob-go')
+    await v.goto(`${BASE}?e2e=true#/j/${code}`) // straight into the room, no sign-up
     await until(async () => (await state(page)).status === 'connected' && (await state(v)).status === 'connected', 'phone and friend connected', 40000)
     await sleep(800)
     await phoneShot('a04-together')
@@ -444,7 +470,7 @@ const frames = (page, sel) =>
     await sh('cmd statusbar expand-notifications')
     await sleep(1500)
     await phoneShot('a12-notification')
-    const tapped = await tapSystem([/^stop$/i], 12000)
+    const tapped = await tapSystem([/^stop sharing$/i, /^stop$/i], 12000)
     console.log('       notification button tapped:', tapped)
     await sh('cmd statusbar collapse; true')
     await until(async () => (await state(page)).sharing === 'none' && (await state(v)).sharing === 'none', 'sharing stopped on both', 15000)
@@ -480,9 +506,30 @@ const frames = (page, sel) =>
     }
     const swaps = (await friend(page)).swaps
     if (swaps < 1) throw new Error('swap not counted')
-    await sleep(600)
-    await tap('#stop')
-    await until(async () => (await state(page)).sharing === 'none' && (await state(v)).sharing === 'none', 'sharing stopped on both', 15000)
+  })
+
+  await step('the red hang-up in the notification ends the whole call, from any app', async () => {
+    await sh('input keyevent KEYCODE_HOME')
+    await sleep(1500)
+    await sh('cmd statusbar expand-notifications')
+    await sleep(1500)
+    await phoneShot('a14-call-notification')
+    const tapped = await tapSystem([/^hang ?up$/i, /^end call$/i], 12000)
+    console.log('       notification button tapped:', tapped)
+    await sh('cmd statusbar collapse; true')
+    await until(async () => (await state(v)).status === 'waiting', 'the friend sees the call ended', 15000)
+    await until(async () => (await sh('dumpsys activity services app.scrolliamo | grep -c "isForeground=true"; true')) === '0', 'sharing stopped in the background', 10000)
+    await sleep(2000)
+    await phoneShot('a15-after-hang-up') // the other app, with no floating window left on it
+    console.log('       floating windows left on screen:', await sh('dumpsys activity activities | grep -ci "mode=pinned"; true'))
+    // Open the app again: it is simply on its home screen, out of the call.
+    await sh(`am start -n ${PKG}/.MainActivity`)
+    page = await livePage()
+    const s = await page.evaluate(() => ({ route: window.__scrl.useUi.getState().route, sharing: window.__scrl.useSession.getState().sharing, room: window.__scrl.useSession.getState().room }))
+    if (s.route !== 'home' || s.sharing !== 'none' || s.room) throw new Error('the phone is still in the call: ' + JSON.stringify(s))
+    await page.waitForSelector('#home', { timeout: 15000 })
+    await sleep(800)
+    await phoneShot('a16-app-after-hang-up')
   })
 
   await step('tapping an invite link elsewhere on the phone opens the app in that room', async () => {

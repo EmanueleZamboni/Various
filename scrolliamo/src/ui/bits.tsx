@@ -164,31 +164,53 @@ export function Sheet({ open, onClose, children }: { open: boolean; onClose: () 
   )
 }
 
+// Some browsers (battery saver, data saver, in-app browsers) refuse to start a video until the
+// person touches the page. The first touch anywhere starts whatever is waiting.
+if (typeof document !== 'undefined') {
+  const kick = () => document.querySelectorAll('video').forEach((v) => v.srcObject && v.paused && void v.play().catch(() => {}))
+  document.addEventListener('pointerdown', kick, true)
+  document.addEventListener('touchend', kick, true)
+}
+
 export function Stream(p: {
   stream: MediaStream | null
   className?: string
   mirror?: boolean
-  onReady?: (video: HTMLVideoElement) => void
+  /** Told when real frames are on screen, and when they are not (again). */
+  onPicture?: (showing: boolean, video: HTMLVideoElement) => void
   id?: string
 }) {
   const ref = useRef<HTMLVideoElement>(null)
+  const onPicture = useRef(p.onPicture)
+  onPicture.current = p.onPicture
   useEffect(() => {
     const v = ref.current
     if (!v) return
     if (v.srcObject !== p.stream) v.srcObject = p.stream
     if (p.stream) v.play().catch(() => {})
   }, [p.stream])
-  return (
-    <video
-      id={p.id}
-      ref={ref}
-      className={`${p.className ?? ''}${p.mirror ? ' mirror' : ''}`}
-      autoPlay
-      playsInline
-      muted
-      onPlaying={(e) => p.onReady?.(e.currentTarget)}
-    />
-  )
+  const watched = !!p.onPicture
+  useEffect(() => {
+    const v = ref.current
+    if (!v || !watched) return
+    // "playing" alone is not proof: with no data coming in, Chrome plays a 2x2 black placeholder and calls that playing.
+    let last: boolean | null = null
+    const check = () => {
+      const showing = Math.min(v.videoWidth, v.videoHeight) >= 16 && v.readyState >= 2 && !v.paused
+      if (showing === last) return
+      last = showing
+      onPicture.current?.(showing, v)
+    }
+    const events = ['playing', 'loadeddata', 'resize', 'emptied', 'pause', 'waiting']
+    events.forEach((e) => v.addEventListener(e, check))
+    const timer = setInterval(check, 400)
+    check()
+    return () => {
+      events.forEach((e) => v.removeEventListener(e, check))
+      clearInterval(timer)
+    }
+  }, [watched])
+  return <video id={p.id} ref={ref} className={`${p.className ?? ''}${p.mirror ? ' mirror' : ''}`} autoPlay playsInline muted />
 }
 
 /** Plays the other person's voice. Rendered only while their mic is on. */

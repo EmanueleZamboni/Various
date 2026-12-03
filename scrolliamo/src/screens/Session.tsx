@@ -1,4 +1,4 @@
-import { Globe, Mic, MicOff, Repeat2, Send, Sofa, Square, Video, VideoOff, X } from 'lucide-react'
+import { Globe, Mic, MicOff, PhoneOff, Repeat2, Send, Sofa, Square, Video, VideoOff, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { APK_URL } from '../lib/config'
@@ -14,6 +14,7 @@ import {
   passTurn,
   react,
   reelSeen,
+  screenHealth,
   setCam,
   setMic,
   setMode,
@@ -23,9 +24,9 @@ import {
   type PeerUser,
 } from '../lib/session'
 import { useStore } from '../lib/store'
-import { closeRoom, inviteUrl, nudgeUrl } from '../lib/ui'
+import { closeRoom, inviteUrl, nudgeUrl, openInApp } from '../lib/ui'
 import { fmtClock, streakOf } from '../lib/util'
-import { Avatar, bouncy, Btn, IconBtn, QR, Seg, Sheet, spring, Stream, StreakChip, Voice } from '../ui/bits'
+import { Avatar, bouncy, Btn, IconBtn, QR, Seg, spring, Stream, StreakChip, Voice } from '../ui/bits'
 import { ReactionBar, ReactionLayer } from '../ui/fx'
 
 const APP_ICONS: Record<string, string> = {
@@ -37,30 +38,14 @@ const APP_ICONS: Record<string, string> = {
   'com.snapchat.android': '👻',
 }
 
-function useLeave() {
-  const connected = useSession((s) => s.status === 'connected')
-  const [ask, setAsk] = useState(false)
-  const leave = () => (connected ? setAsk(true) : closeRoom())
-  const sheet = (
-    <Sheet open={ask} onClose={() => setAsk(false)}>
-      <div className="col center" style={{ gap: 14 }}>
-        <h2 className="h2">{t('ses.leaveQ')}</h2>
-        <div className="row" style={{ width: '100%' }}>
-          <div style={{ flex: 1 }}>
-            <Btn kind="soft" block onClick={() => setAsk(false)}>
-              {t('ses.stay')}
-            </Btn>
-          </div>
-          <div style={{ flex: 1 }}>
-            <Btn id="leave-yes" kind="danger" block onClick={closeRoom}>
-              {t('ses.leave')}
-            </Btn>
-          </div>
-        </div>
-      </div>
-    </Sheet>
+/** The red button that ends the call. One tap, no question: coming back is one tap too. */
+function EndBtn({ label }: { label?: boolean }) {
+  return (
+    <motion.button id="end" className={`end${label ? ' wide' : ''}`} aria-label={t('ses.end')} whileTap={{ scale: 0.9 }} transition={bouncy} onClick={closeRoom}>
+      <PhoneOff size={20} />
+      {label && <span>{t('ses.end')}</span>}
+    </motion.button>
   )
-  return { leave, sheet }
 }
 
 function FarControls() {
@@ -262,7 +247,7 @@ function Duo({ peer, joined }: { peer: PeerUser | null; joined: boolean }) {
   )
 }
 
-function Lobby({ onLeave }: { onLeave: () => void }) {
+function Lobby() {
   const s = useSession()
   const peer = s.peer ?? s.expected
   const connected = s.status === 'connected'
@@ -283,9 +268,13 @@ function Lobby({ onLeave }: { onLeave: () => void }) {
   return (
     <div className="screen" id="lobby" data-status={s.status}>
       <div className="row">
-        <IconBtn id="close" label="close" onClick={onLeave}>
-          <X size={22} />
-        </IconBtn>
+        {connected ? (
+          <EndBtn label />
+        ) : (
+          <IconBtn id="close" label="close" onClick={closeRoom}>
+            <X size={22} />
+          </IconBtn>
+        )}
       </div>
       <div className="lobby">
         {s.status === 'full' ? (
@@ -359,9 +348,16 @@ function Lobby({ onLeave }: { onLeave: () => void }) {
                 </span>
                 {s.peer?.canShare && <b>{t('ses.waitShare', { name })}</b>}
                 {isAndroidWeb && (
-                  <a className="btn soft small" href={APK_URL} style={{ textDecoration: 'none', color: 'inherit' }}>
-                    {t('ses.getApp')}
-                  </a>
+                  <div className="row" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                    {code && (
+                      <Btn id="open-app" small onClick={() => void openInApp(code)}>
+                        {t('ses.openApp')}
+                      </Btn>
+                    )}
+                    <a className="btn soft small" href={APK_URL} style={{ textDecoration: 'none', color: 'inherit' }}>
+                      {t('ses.getApp')}
+                    </a>
+                  </div>
                 )}
               </div>
             )}
@@ -381,7 +377,7 @@ function Lobby({ onLeave }: { onLeave: () => void }) {
   )
 }
 
-function Sharing({ onLeave }: { onLeave: () => void }) {
+function Sharing() {
   const s = useSession()
   const [apps, setApps] = useState<NativeApp[]>([])
   useEffect(() => {
@@ -391,9 +387,7 @@ function Sharing({ onLeave }: { onLeave: () => void }) {
   return (
     <div className="screen" id="sharing">
       <div className="row">
-        <IconBtn id="close" label="close" onClick={onLeave}>
-          <X size={22} />
-        </IconBtn>
+        <EndBtn label />
         <span className="pill" style={{ paddingLeft: 14 }}>
           <i className="live-dot" /> {t('ses.live')} <span className="num muted">{fmtClock(s.secs)}</span>
         </span>
@@ -450,12 +444,31 @@ function Sharing({ onLeave }: { onLeave: () => void }) {
   )
 }
 
-function Viewing({ onLeave }: { onLeave: () => void }) {
+function Viewing() {
   const s = useSession()
   const friend = useStore((st) => (s.friendId ? st.friends[s.friendId] : undefined))
   const [chrome, setChrome] = useState(true)
   const [ready, setReady] = useState(false)
   const [video, setVideo] = useState<HTMLVideoElement | null>(null)
+  // No picture yet? First offer a tap (some browsers need one), then say what is wrong.
+  const [slow, setSlow] = useState(0)
+  const [health, setHealth] = useState<{ state: string; kb: number; frames: number; codec: string } | null>(null)
+  useEffect(() => {
+    if (ready) return setSlow(0)
+    const a = setTimeout(() => setSlow(1), 2500)
+    const b = setTimeout(() => setSlow(2), 10000)
+    return () => {
+      clearTimeout(a)
+      clearTimeout(b)
+    }
+  }, [ready])
+  useEffect(() => {
+    if (ready || slow < 2) return
+    const read = () => void screenHealth().then(setHealth)
+    read()
+    const timer = setInterval(read, 2500)
+    return () => clearInterval(timer)
+  }, [ready, slow])
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastTap = useRef(0)
   const tapTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -517,27 +530,44 @@ function Viewing({ onLeave }: { onLeave: () => void }) {
           id="screen-video"
           className="screen-video"
           stream={s.remoteScreen}
-          onReady={(v) => {
-            setReady(true)
-            setVideo(v)
+          onPicture={(showing, v) => {
+            setReady(showing)
+            if (showing) setVideo(v)
           }}
         />
       </div>
       {!ready && (
-        <div className="center" style={{ position: 'absolute', inset: 0, gap: 14, pointerEvents: 'none' }}>
+        <div className="center" id="no-picture" data-slow={slow} style={{ position: 'absolute', inset: 0, gap: 14, padding: 28, pointerEvents: 'none' }}>
           <motion.div animate={{ rotate: 360 }} transition={{ repeat: Infinity, duration: 1, ease: 'linear' }} style={{ width: 44, height: 44, borderRadius: '50%', border: '4px solid rgba(255,255,255,.2)', borderTopColor: '#ff4d8d' }} />
           <span className="muted">{t('ses.loading')}</span>
+          {slow >= 1 && (
+            <div style={{ pointerEvents: 'auto' }}>
+              <Btn id="tap-play" small kind="soft" onClick={() => void document.querySelector<HTMLVideoElement>('#screen-video')?.play().catch(() => {})}>
+                ▶ {t('ses.tapPlay')}
+              </Btn>
+            </div>
+          )}
+          {slow >= 2 && health && (
+            <div className="card" id="why" style={{ maxWidth: 320, padding: 14, fontSize: 14 }}>
+              {health.state === 'connected' && health.kb > 0 ? t('ses.noShow') : t('ses.noLink')}
+              <div className="muted num" style={{ fontSize: 11, marginTop: 8 }}>
+                {health.state} · {health.kb} kB · {health.frames} f{health.codec ? ` · ${health.codec}` : ''}
+              </div>
+            </div>
+          )}
         </div>
       )}
+      {/* Always on screen, even when the other controls fade away. */}
+      <div style={{ position: 'absolute', left: 14, top: 'calc(var(--sat) + 12px)', zIndex: 30 }}>
+        <EndBtn />
+      </div>
       <AnimatePresence>
         {chrome && (
           <motion.div className="chrome" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} onPointerDown={poke}>
             <div className="shade-top" />
             <div className="shade-bottom" />
             <div className="row" style={{ position: 'relative' }}>
-              <IconBtn id="close" label="close" onClick={onLeave}>
-                <X size={22} />
-              </IconBtn>
+              <div style={{ width: 46, height: 46, flex: 'none', pointerEvents: 'none' }} />
               {peer && (
                 <span className="pill">
                   <Avatar emoji={peer.emoji} color={peer.color} size={34} />
@@ -597,8 +627,13 @@ export function Session() {
   const pip = useSession((s) => s.pip)
   const peerMic = useSession((s) => s.peerMic)
   const remoteAudio = useSession((s) => s.remoteAudio)
-  const { leave, sheet } = useLeave()
   const bounds = useRef<HTMLDivElement>(null)
+  // Pop-up messages stay below the top row: the red End button must never be covered.
+  useEffect(() => {
+    const root = document.documentElement
+    root.style.setProperty('--topbar', '56px')
+    return () => void root.style.removeProperty('--topbar')
+  }, [])
   return (
     <motion.div
       ref={bounds}
@@ -614,11 +649,10 @@ export function Session() {
         <PipView />
       ) : (
         <>
-          {sharing === 'peer' ? <Viewing onLeave={leave} /> : sharing === 'me' ? <Sharing onLeave={leave} /> : <Lobby onLeave={leave} />}
+          {sharing === 'peer' ? <Viewing /> : sharing === 'me' ? <Sharing /> : <Lobby />}
           <Cams bounds={bounds} />
           <Banners />
           <ReactionLayer />
-          {sheet}
         </>
       )}
       {peerMic && <Voice stream={remoteAudio} />}

@@ -56,7 +56,7 @@ export function ProfileEditor(p: { name: string; emoji: string; color: number; o
   )
 }
 
-export function Onboarding({ joining }: { joining: boolean }) {
+export function Onboarding() {
   const [seed] = useState(randomIdentity)
   const [v, setV] = useState({ name: seed.name, emoji: seed.emoji, color: Math.floor(Math.random() * COLORS.length) })
   const done = () => useStore.getState().setMe({ id: uid(12), name: v.name.trim() || seed.name, emoji: v.emoji, color: v.color })
@@ -79,7 +79,7 @@ export function Onboarding({ joining }: { joining: boolean }) {
       </div>
       <div className="dock">
         <Btn id="ob-go" block onClick={done}>
-          {joining ? t('ob.join') : t('ob.go')} <span>→</span>
+          {t('ob.go')} <span>→</span>
         </Btn>
       </div>
     </motion.div>

@@ -7,6 +7,8 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.WindowManager;
 import androidx.activity.result.ActivityResult;
 import androidx.core.content.ContextCompat;
@@ -102,7 +104,9 @@ public class ScreenSharePlugin extends Plugin implements RtcEngine.Events {
             .putExtra("permission", result.getData())
             .putExtra("title", call.getString("title"))
             .putExtra("text", call.getString("text"))
-            .putExtra("stopLabel", call.getString("stopLabel"));
+            .putExtra("stopLabel", call.getString("stopLabel"))
+            .putExtra("endLabel", call.getString("endLabel"))
+            .putExtra("person", call.getString("person"));
         try {
             ContextCompat.startForegroundService(getContext(), service);
         } catch (Throwable t) {
@@ -220,6 +224,29 @@ public class ScreenSharePlugin extends Plugin implements RtcEngine.Events {
         });
     }
 
+    /** The red "hang up" outside the app (notification, floating window): stop sharing and end the call. */
+    static void hangUpFromOutside() {
+        ScreenSharePlugin p = instance;
+        if (p == null) return;
+        p.engine.stopCapture(() -> {
+            p.stopService();
+            p.notifyListeners("hangup", new JSObject());
+            Activity activity = p.getActivity();
+            if (activity != null) {
+                // First a moment for the web layer to tell the friend, then the floating window
+                // (which has nothing left to show) goes away.
+                new Handler(Looper.getMainLooper()).postDelayed(
+                    () -> {
+                        try {
+                            if (Build.VERSION.SDK_INT >= 26 && activity.isInPictureInPictureMode()) activity.finishAndRemoveTask();
+                        } catch (Throwable ignored) {}
+                    },
+                    900
+                );
+            }
+        });
+    }
+
     // ── events to the web layer ───────────────────────────────────────
 
     @Override
@@ -262,8 +289,9 @@ public class ScreenSharePlugin extends Plugin implements RtcEngine.Events {
     @PluginMethod
     public void setPip(PluginCall call) {
         boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
+        String endLabel = call.getString("endLabel", "End call");
         Activity activity = getActivity();
-        if (activity instanceof MainActivity) activity.runOnUiThread(() -> ((MainActivity) activity).setPipEnabled(enabled));
+        if (activity instanceof MainActivity) activity.runOnUiThread(() -> ((MainActivity) activity).setPipEnabled(enabled, endLabel));
         // Mic/camera permissions may have been granted since the service started: let it re-declare them.
         if (ScreenShareService.running) {
             try {
