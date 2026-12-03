@@ -192,7 +192,19 @@ const showChrome = async (page) => {
     await a.click('#mic')
     await a.click('#cam')
     await b.waitForSelector('#b-far')
+    // A trophy lands at this very moment: it must sit below the question, never on top of it.
+    await b.evaluate(() => {
+      window.__scrl.emit('achievement', { id: 'owl' })
+      window.__scrl.emit('toast', { emoji: '👀', text: 'Just checking' })
+    })
+    await b.waitForSelector('.trophy[data-ach="owl"]', { timeout: 4000 })
+    await b.waitForTimeout(900)
+    const over = await b.evaluate(() => {
+      const q = document.querySelector('#b-far').getBoundingClientRect()
+      return [...document.querySelectorAll('.trophy, .toast')].map((el) => el.getBoundingClientRect()).filter((r) => r.top < q.bottom && r.bottom > q.top).length
+    })
     await shot(b, '11-apart-invite')
+    if (over) throw new Error(`${over} popup(s) cover the camera question`)
     await b.click('#far-yes')
     await until(async () => {
       const [sa, sb] = [await state(a), await state(b)]

@@ -162,8 +162,21 @@ function Banner({ children, id }: { children: ReactNode; id: string }) {
 function Banners() {
   const s = useSession()
   const name = s.peer?.name ?? ''
+  const ref = useRef<HTMLDivElement>(null)
+  // Tell the popups (trophies, toasts) where the question cards end, so they never cover a question.
+  useEffect(() => {
+    const el = ref.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const root = document.documentElement
+    const ro = new ResizeObserver(() => root.style.setProperty('--banners', el.offsetHeight ? `${el.offsetTop + el.offsetHeight}px` : '0px'))
+    ro.observe(el)
+    return () => {
+      ro.disconnect()
+      root.style.removeProperty('--banners')
+    }
+  }, [])
   return (
-    <div style={{ position: 'absolute', left: 14, right: 14, top: 'calc(var(--sat) + 70px)', zIndex: 35, display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <div ref={ref} style={{ position: 'absolute', left: 14, right: 14, top: 'calc(var(--sat) + 70px)', zIndex: 35, display: 'flex', flexDirection: 'column', gap: 8 }}>
       <AnimatePresence>
         {s.linkWeak && (
           <Banner key="weak" id="b-weak">

@@ -802,7 +802,9 @@ p {
 /* ── toasts ────────────────────────────────────────── */
 .toasts {
   position: absolute;
-  top: calc(var(--sat) + 10px);
+  /* Below any question card that is waiting for an answer (see Banners in Session.tsx). */
+  top: max(calc(var(--sat) + 10px), calc(var(--banners, 0px) + 8px));
+  transition: top 0.25s ease;
   left: 14px;
   right: 14px;
   z-index: 60;
