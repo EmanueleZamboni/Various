@@ -293,7 +293,7 @@ const frames = (page, sel) =>
       const found = await redPill().catch(() => null)
       // Only a wide pill counts (the app's own End button and red app icons have another shape).
       const shape = found ? (found.x2 - found.x1) / (found.y2 - found.y1) : 0
-      const p = found && shape > 2.4 && shape < 5 && found.x2 - found.x1 > found.width * 0.18 ? found : null
+      const p = found && shape > 2.4 && shape < 8 && found.x2 - found.x1 > found.width * 0.18 ? found : null
       if (p) {
         const w = p.x2 - p.x1
         const x = Math.round(which === 'hang up' ? (p.x1 + p.x2) / 2 : p.x2 + w * 0.6)
