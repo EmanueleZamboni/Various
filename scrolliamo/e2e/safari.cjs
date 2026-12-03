@@ -31,14 +31,49 @@ const state = (page) => page.evaluate(() => {
   const s = window.__scrl.useSession.getState()
   return { status: s.status, sharing: s.sharing }
 })
+// Keeps every peer connection of a page reachable, so a failure can say exactly where it got stuck.
+const spy = () => {
+  const Real = window.RTCPeerConnection
+  if (!Real) return
+  window.__pcs = []
+  window.RTCPeerConnection = function (cfg) {
+    const pc = new Real(cfg)
+    const info = { pc, local: [], remote: [] }
+    const kind = (c) => (c ? `${(c.match(/ typ (\w+)/) || [])[1] || '?'}${/\.local /.test(c) ? '(hidden name)' : ''}` : 'end')
+    pc.addEventListener('icecandidate', (e) => info.local.push(kind(e.candidate && e.candidate.candidate)))
+    const add = pc.addIceCandidate.bind(pc)
+    pc.addIceCandidate = (c) => {
+      info.remote.push(kind(c && c.candidate))
+      return add(c)
+    }
+    window.__pcs.push(info)
+    return pc
+  }
+  window.RTCPeerConnection.prototype = Real.prototype
+  Object.assign(window.RTCPeerConnection, { generateCertificate: Real.generateCertificate })
+}
+const links = (page) =>
+  page
+    .evaluate(() =>
+      (window.__pcs || []).map((i) => ({
+        conn: i.pc.connectionState,
+        ice: i.pc.iceConnectionState,
+        gather: i.pc.iceGatheringState,
+        sig: i.pc.signalingState,
+        local: i.local.join(','),
+        remote: i.remote.join(','),
+      })),
+    )
+    .catch((e) => String(e.message))
 const results = []
 let stop = false
 async function step(name, fn) {
   if (stop) return void results.push({ name, ok: false })
+  const t0 = Date.now()
   try {
     await fn()
     results.push({ name, ok: true })
-    console.log(`  ok   ${name}`)
+    console.log(`  ok   ${name} (${Date.now() - t0}ms)`)
   } catch (e) {
     results.push({ name, ok: false })
     stop = true
@@ -51,13 +86,20 @@ async function step(name, fn) {
   const preview = spawn('npx', ['vite', 'preview', '--port', '4173', '--strictPort'], { cwd: path.join(__dirname, '..'), stdio: 'ignore' })
   await until(() => fetch(BASE).then((r) => r.ok).catch(() => false), 'preview server', 20000)
 
-  const cr = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] })
+  // Desktop Chrome hides its local address behind a name that only works with a name service on the
+  // network. Android does not do that, and the host here stands for an Android phone.
+  const cr = await chromium.launch({
+    args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-features=WebRtcHideLocalIpsWithMdns'],
+  })
   const hostCtx = await cr.newContext({ viewport: { width: 412, height: 892 } })
   await hostCtx.addInitScript(fakeScreen)
+  await hostCtx.addInitScript(spy)
   const host = await hostCtx.newPage()
 
-  const wk = await webkit.launch()
+  // ENGINE=chromium only exists to try this script where Safari's engine is not installed.
+  const wk = await (process.env.ENGINE === 'chromium' ? chromium : webkit).launch()
   const phoneCtx = await wk.newContext({ ...devices['iPhone 14'] })
+  await phoneCtx.addInitScript(spy)
   const phone = await phoneCtx.newPage()
   const errors = []
   phone.on('pageerror', (e) => errors.push(e.message))
@@ -83,7 +125,16 @@ async function step(name, fn) {
     await phone.waitForSelector('#lobby', { timeout: 15000 })
   })
   await step('iPhone and host connect', async () => {
-    await until(async () => (await state(host)).status === 'connected' && (await state(phone)).status === 'connected', 'connected', 40000)
+    try {
+      await until(async () => (await state(host)).status === 'connected' && (await state(phone)).status === 'connected', 'connected', 40000)
+    } catch (e) {
+      console.log('       host  :', JSON.stringify(await state(host)), JSON.stringify(await links(host)))
+      console.log('       iphone:', JSON.stringify(await state(phone)), JSON.stringify(await links(phone)))
+      await phone.screenshot({ path: path.join(OUT, 's09-iphone-not-connected.png') }).catch(() => {})
+      throw e
+    }
+    console.log('       host  :', JSON.stringify(await links(host)))
+    console.log('       iphone:', JSON.stringify(await links(phone)))
     if (await phone.$('#share')) throw new Error('an iPhone must not be offered screen sharing')
     await phone.waitForTimeout(500)
     await phone.screenshot({ path: path.join(OUT, 's02-iphone-together.png') })
