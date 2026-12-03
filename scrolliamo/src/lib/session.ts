@@ -673,7 +673,9 @@ async function stopCapture() {
   const p = publisher
   if (!p) return
   try {
-    await p.stop()
+    // Leaving a room (or jumping to another one from an invite link) must never wait forever on the
+    // phone's capture machinery.
+    await Promise.race([p.stop(), new Promise((r) => setTimeout(r, 2500))])
   } catch {
     /* nothing to stop */
   }

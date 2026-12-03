@@ -477,11 +477,22 @@ const frames = (page, sel) =>
   })
 
   await step('tapping an invite link elsewhere on the phone opens the app in that room', async () => {
-    await sh(`am start -a android.intent.action.VIEW -d "scrolliamo://j/KMN234" -p ${PKG}`)
-    await until(async () => {
-      const r = await page.evaluate(() => window.__scrl.useSession.getState().room)
-      return r && r.kind === 'code' && r.code === 'KMN234'
-    }, 'the room from the link', 15000)
+    const started = await sh(`am start -a android.intent.action.VIEW -d "scrolliamo://j/KMN234" -p ${PKG}`)
+    try {
+      await until(async () => {
+        const r = await page.evaluate(() => window.__scrl.useSession.getState().room)
+        return r && r.kind === 'code' && r.code === 'KMN234'
+      }, 'the room from the link', 15000)
+    } catch (e) {
+      // Say where it stopped: did Android deliver the link, did the app hear it, is it stuck leaving?
+      console.log('       am start said:', String(started).trim().split('\n').join(' | '))
+      console.log('       app state:', JSON.stringify(await page.evaluate(() => {
+        const s = window.__scrl.useSession.getState()
+        return { route: window.__scrl.useUi.getState().route, room: s.room, status: s.status, sharing: s.sharing }
+      }).catch((x) => String(x.message))))
+      console.log(await sh(`logcat -d -v brief | grep -E "appUrlOpen|pluginId: (App|ScreenShare)|ActivityTaskManager.*${PKG}|Scrolliamo" | tail -25; true`).catch(() => ''))
+      throw e
+    }
   })
 
   console.log('\n--- app log (errors and our own lines) ---')
