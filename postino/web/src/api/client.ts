@@ -80,6 +80,9 @@ export const api = {
     login: (password: string, totp?: string) => post<void>('/api/login', { password, totp }),
     logout: () => post<void>('/api/logout'),
     me: () => get<Me>('/api/me'),
+    /** Your own picture: a base64 image (from a file) or a public https link. */
+    setPicture: (body: { image?: string; url?: string }) => put<{ ok: true; picture: number }>('/api/me/picture', body),
+    clearPicture: () => del<void>('/api/me/picture'),
     changePassword: (current: string, next: string) => post<void>('/api/me/password', { current, next }),
     totpStart: () => post<{ secret: string; otpauthUrl: string; qrDataUrl: string }>('/api/me/totp/start'),
     totpEnable: (code: string) => post<void>('/api/me/totp/enable', { code }),

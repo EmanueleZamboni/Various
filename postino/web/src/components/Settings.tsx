@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useState, type FormEvent } from 'react';
 import { Link, Route, Routes, useLocation } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type TriageSettings } from '../api/client';
-import { useAccounts, useSettings, useUpdateSettings } from '../api/hooks';
+import { useAccounts, useMe, useSettings, useUpdateSettings } from '../api/hooks';
 import type { Account, AccountInput, Category, Me, SwipeAction } from '../api/types';
 import { SignatureEditor } from './SignatureEditor';
 import { startRegistration, browserSupportsWebAuthn } from '@simplewebauthn/browser';
@@ -127,6 +127,7 @@ function AccountsSettings() {
           )}
           {!isLoading && !accounts?.length && <div className="help">No accounts yet. Add your first mailbox below.</div>}
         </div>
+        {!!accounts?.length && <MyPicture email={accounts[0].email} />}
         {adding ? (
           <AddAccount onDone={() => setAdding(false)} />
         ) : (
@@ -140,6 +141,59 @@ function AccountsSettings() {
         )}
       </div>
     </>
+  );
+}
+
+/** A square 256 px JPEG from any picture the browser can open, cropped to the middle. */
+async function squarePicture(file: File): Promise<string> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = () => reject(new Error('That file is not a picture.'));
+      i.src = url;
+    });
+    const side = Math.min(img.naturalWidth, img.naturalHeight);
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    if (!ctx || !side) throw new Error('That file is not a picture.');
+    ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 256, 256);
+    return canvas.toDataURL('image/jpeg', 0.9);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** Your own picture: shown next to every address of yours instead of Gravatar. */
+function MyPicture({ email }: { email: string }) {
+  const qc = useQueryClient();
+  const { data: me } = useMe();
+  const toast = useUI((s) => s.toast);
+  const picture = me?.picture ?? null;
+  const save = useMutation({
+    mutationFn: async (file: File) => api.auth.setPicture({ image: await squarePicture(file) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['me'] }),
+    onError: (e) => toast({ text: (e as Error).message, kind: 'error' }),
+  });
+  const remove = useMutation({
+    mutationFn: () => api.auth.clearPicture(),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['me'] }),
+  });
+  return (
+    <div className="card">
+      <Row title="Your picture" hint="Shown next to all your addresses, instead of Gravatar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          {picture && <img src={`/api/avatar?email=${encodeURIComponent(email)}&v=${picture}`} alt="" width={40} height={40} style={{ borderRadius: '50%', objectFit: 'cover' }} />}
+          <label className="btn btn-ghost btn-sm" style={{ cursor: 'pointer' }}>
+            {save.isPending ? 'Saving' : picture ? 'Change' : 'Choose picture'}
+            <input type="file" accept="image/*" hidden disabled={save.isPending} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) save.mutate(f); }} />
+          </label>
+          {picture && <button className="btn btn-ghost btn-sm" onClick={() => remove.mutate()} disabled={remove.isPending}>Remove</button>}
+        </div>
+      </Row>
+    </div>
   );
 }
 
@@ -442,7 +496,7 @@ function InboxSettings() {
         </div>
         <div className="card">
           <Row title="Preview lines" hint="Lines of the message shown under the subject"><Select value={String(inbox.previewLines) as '0' | '1' | '2'} label="Preview lines" width={140} options={[{ id: '0', label: 'None' }, { id: '1', label: 'One line' }, { id: '2', label: 'Two lines' }]} onChange={(v) => set({ previewLines: Number(v) as 0 | 1 | 2 })} /></Row>
-          <Row title="Sender pictures" hint="Gravatar or company logo, initials otherwise"><Switch on={inbox.showAvatars} label="Sender pictures" onChange={(v) => set({ showAvatars: v })} /></Row>
+          <Row title="Sender pictures" hint="Gravatar or company logo, initials otherwise (yours: Accounts → Your picture)"><Switch on={inbox.showAvatars} label="Sender pictures" onChange={(v) => set({ showAvatars: v })} /></Row>
           <Row title="Show which address" hint="A small tag with the account on each row"><Switch on={inbox.showAccountTag} label="Show account tag" onChange={(v) => set({ showAccountTag: v })} /></Row>
         </div>
       </div>

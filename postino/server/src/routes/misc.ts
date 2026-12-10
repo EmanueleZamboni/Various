@@ -9,7 +9,7 @@ import { logTestPush, sendPush } from '../push.js';
 import { uiSettings, updateUiSettings } from '../settings.js';
 import type { Address } from '../mail/parse.js';
 import { manager } from '../mail/manager.js';
-import { getAvatar } from '../avatars.js';
+import { getAvatar, setMyPicture, setMyPictureFromUrl, clearMyPicture, MY_PICTURE_MAX } from '../avatars.js';
 import fs from 'node:fs';
 
 export function registerMiscRoutes(app: FastifyInstance): void {
@@ -123,6 +123,32 @@ export function registerMiscRoutes(app: FastifyInstance): void {
     // SVG logos (BIMI) must never run scripts, even if someone opens the URL directly.
     reply.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
     return reply.send(fs.createReadStream(a.file));
+  });
+
+  // Your own picture, shown for all your addresses instead of Gravatar.
+  // Body: { image: base64 } (from the Settings upload) or { url } (a public https image, e.g. your Instagram picture).
+  app.put<{ Body: { image?: string; url?: string } }>('/api/me/picture', { bodyLimit: 1_200_000 }, async (req, reply) => {
+    const image = typeof req.body?.image === 'string' ? req.body.image.replace(/^data:[^,]*,/, '') : '';
+    const url = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    try {
+      let at: number;
+      if (image) at = setMyPicture(Buffer.from(image, 'base64'));
+      else if (url) at = await setMyPictureFromUrl(url);
+      else return reply.code(400).send({ error: 'missing', message: 'Choose a picture.' });
+      return { ok: true, picture: at };
+    } catch (err) {
+      const code = (err as Error).message;
+      const message =
+        code === 'too_large' ? `The picture is too big (max ${Math.round(MY_PICTURE_MAX / 1000)} KB).`
+        : code === 'download_failed' ? 'Could not download that picture.'
+        : 'That file is not a JPEG, PNG, WebP or GIF picture.';
+      return reply.code(400).send({ error: code, message });
+    }
+  });
+
+  app.delete('/api/me/picture', async (req, reply) => {
+    clearMyPicture();
+    return reply.code(204).send();
   });
 
   app.get('/api/health', async (req) => (isAuthenticated(req) ? { ok: true, accounts: manager.all().length, uptime: Math.round(process.uptime()) } : { ok: true }));

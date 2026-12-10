@@ -183,7 +183,7 @@ export type Settings = {
 
 export type OutboxItem = { id: string; accountId: string; to: string; cc: string; subject: string; text: string; sendAt: string; status: string; error: string | null; threadId: string | null; createdAt: string };
 
-export type Me = { ok: true; totpEnabled: boolean; passkeys: number; vapidPublicKey: string };
+export type Me = { ok: true; totpEnabled: boolean; passkeys: number; vapidPublicKey: string; /** When your own picture was set (ms), null when there is none. */ picture?: number | null };
 
 export type Passkey = { id: string; name: string; createdAt: string; lastUsedAt: string | null; syncedToCloud: boolean };
 

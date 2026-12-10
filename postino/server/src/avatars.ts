@@ -6,11 +6,14 @@ import https from 'node:https';
 import { config } from './config.js';
 import { db } from './db.js';
 import { log } from './log.js';
+import { myAddresses } from './mail/store.js';
 
 /**
  * Sender pictures: Gravatar first, then the sender's company logo (BIMI record
  * or the site's icon). Everything is fetched by the server and cached on disk,
  * so the browser never talks to Gravatar or the sender's site.
+ * Your own addresses (accounts and aliases) never use Gravatar: they show the
+ * picture you chose in Settings, or initials.
  */
 
 const dir = path.join(config.dataDir, 'avatars');
@@ -320,6 +323,8 @@ function pump(): void {
 export async function getAvatar(rawEmail: string): Promise<AvatarResult | 'pending'> {
   const email = rawEmail.trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return null;
+  // Yours: the picture from Settings or nothing, never an old Gravatar.
+  if (myAddresses().has(email)) return myPicture();
   const k = key(email);
   const meta = readMeta(k);
   const file = path.join(dir, k);
@@ -333,6 +338,65 @@ export async function getAvatar(rawEmail: string): Promise<AvatarResult | 'pendi
     pump();
   }
   return 'pending';
+}
+
+// ---------- Your own picture (Settings → Accounts → Your picture) ----------
+
+const MY_FILE = path.join(dir, 'me');
+const MY_META = path.join(dir, 'me.json');
+const MY_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+export const MY_PICTURE_MAX = 700_000;
+
+/** When your picture was last set (ms), or null when there is none. */
+export function myPictureAt(): number | null {
+  try {
+    const m = JSON.parse(fs.readFileSync(MY_META, 'utf8')) as { contentType: string; at: number };
+    return fs.existsSync(MY_FILE) && MY_TYPES.includes(m.contentType) ? m.at : null;
+  } catch {
+    return null;
+  }
+}
+
+function myPicture(): AvatarResult {
+  try {
+    const m = JSON.parse(fs.readFileSync(MY_META, 'utf8')) as { contentType: string };
+    return fs.existsSync(MY_FILE) && MY_TYPES.includes(m.contentType) ? { file: MY_FILE, contentType: m.contentType } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The image format from its first bytes, so a renamed file can't pass as a picture. */
+export function sniffImage(b: Buffer): string | null {
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b.length > 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (b.length > 12 && b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+  if (b.length > 6 && /^GIF8[79]a$/.test(b.subarray(0, 6).toString('latin1'))) return 'image/gif';
+  return null;
+}
+
+/** Save your picture (JPEG, PNG, WebP or GIF, at most 700 KB). Returns the time it was set. */
+export function setMyPicture(bytes: Buffer): number {
+  const type = sniffImage(bytes);
+  if (!type) throw new Error('not_image');
+  if (bytes.length > MY_PICTURE_MAX) throw new Error('too_large');
+  const at = Date.now();
+  fs.writeFileSync(MY_FILE + '.tmp', bytes);
+  fs.renameSync(MY_FILE + '.tmp', MY_FILE);
+  fs.writeFileSync(MY_META, JSON.stringify({ contentType: type, at }));
+  return at;
+}
+
+/** Download your picture from a public https address (e.g. your Instagram picture's link). */
+export async function setMyPictureFromUrl(url: string): Promise<number> {
+  const img = await fetchRemoteImage(url, MY_PICTURE_MAX, 15_000);
+  if (!img) throw new Error('download_failed');
+  return setMyPicture(img.bytes);
+}
+
+export function clearMyPicture(): void {
+  fs.rmSync(MY_FILE, { force: true });
+  fs.rmSync(MY_META, { force: true });
 }
 
 /** Shared-domain logo lookups can be reused across senders of the same company. */

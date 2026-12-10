@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { timingSafeEqual, randomInt } from 'node:crypto';
 import { log } from './log.js';
+import { myPictureAt } from './avatars.js';
 const timingSafeEqualStr = (a: string, b: string) => timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 const COOKIE = 'postino_session';
@@ -162,7 +163,7 @@ export function registerAuthRoutes(app: FastifyInstance): void {
     if (!isAuthenticated(req)) return reply.code(401).send({ error: 'unauthorized' });
     const row = authRow();
     const passkeys = (db.prepare('SELECT COUNT(*) AS n FROM passkeys').get() as { n: number }).n;
-    return { ok: true, totpEnabled: Boolean(row?.totp_secret), passkeys, vapidPublicKey: vapidKeys().publicKey };
+    return { ok: true, totpEnabled: Boolean(row?.totp_secret), passkeys, vapidPublicKey: vapidKeys().publicKey, picture: myPictureAt() };
   });
 
   app.post<{ Body: { current?: string; next?: string } }>('/api/me/password', async (req, reply) => {

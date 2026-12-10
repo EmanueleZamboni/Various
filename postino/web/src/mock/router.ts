@@ -332,7 +332,10 @@ on('POST', '/api/login', ({ body }) => {
   return empty();
 });
 on('POST', '/api/logout', () => { setAuth(false, false); return empty(); });
-on('GET', '/api/me', () => json({ ok: true, totpEnabled: false, passkeys: 0, vapidPublicKey: 'BMockVapidKey' }));
+let mockPicture: number | null = null;
+on('GET', '/api/me', () => json({ ok: true, totpEnabled: false, passkeys: 0, vapidPublicKey: 'BMockVapidKey', picture: mockPicture }));
+on('PUT', '/api/me/picture', () => { mockPicture = Date.now(); return json({ ok: true, picture: mockPicture }); });
+on('DELETE', '/api/me/picture', () => { mockPicture = null; return empty(); });
 on('GET', '/api/passkeys', () => json({ passkeys: [] }));
 on('GET', '/api/blocked/import', () => json({ candidates: [{ email: 'iscreenofficial@gmail.com', count: 3 }, { email: 'talent@ahacreatorsgrowth.digital', count: 1 }] }));
 on('POST', '/api/blocked/import', () => json({ added: 2 }));

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { Me } from '../api/types';
-import { useAccounts } from '../api/hooks';
+import { useAccounts, useMe } from '../api/hooks';
 import { Icon } from '../icons';
 import { useUI } from '../store';
 import { SearchBar } from './SearchBar';
@@ -22,6 +22,9 @@ export function TopBar({ onMenu, onLogout }: { me?: Me; onMenu: () => void; onLo
   }, [open]);
   const first = accounts?.[0]?.email ?? '';
   const letter = (first[0] ?? 'P').toUpperCase();
+  // Your picture from Settings → Accounts, like Gmail's top-right photo; the letter otherwise.
+  const picture = useMe().data?.picture ?? null;
+  const face = picture && first ? <img className="me-img" src={`/api/avatar?email=${encodeURIComponent(first)}&v=${picture}`} alt="" /> : null;
   return (
     <header className="topbar">
       <button className="ib top-menu" onClick={onMenu} aria-label="Main menu" title="Main menu">
@@ -44,12 +47,12 @@ export function TopBar({ onMenu, onLogout }: { me?: Me; onMenu: () => void; onLo
         </Link>
         <div className="me-wrap" ref={box}>
           <button className="me-btn" onClick={() => setOpen((v) => !v)} aria-label="Your accounts" aria-expanded={open} title={first}>
-            <span>{letter}</span>
+            {face ?? <span>{letter}</span>}
           </button>
           {open && (
             <div className="me-pop" role="menu">
               <div className="me-head">
-                <span className="me-big">{letter}</span>
+                <span className="me-big">{face ?? letter}</span>
                 <b>Postino</b>
                 <small>{accounts?.length ?? 0} mailboxes connected</small>
               </div>
