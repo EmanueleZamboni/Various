@@ -110,7 +110,7 @@ export type HeaderInsert = {
 };
 
 /** Insert (or refresh) a message from its headers. Returns the row id and whether it was new. */
-export function upsertHeader(h: HeaderInsert): { id: number; isNew: boolean; threadId: number } {
+export function upsertHeader(h: HeaderInsert): { id: number; isNew: boolean; threadId: number; ownCopy?: boolean } {
   const existing = db.prepare('SELECT id, thread_id FROM messages WHERE folder_id = ? AND uid = ?').get(h.folder.id, h.uid) as
     | { id: number; thread_id: number }
     | undefined;
@@ -122,8 +122,13 @@ export function upsertHeader(h: HeaderInsert): { id: number; isNew: boolean; thr
   const mine = myAddresses();
   const date = (h.headers.date && !Number.isNaN(h.headers.date.getTime()) ? h.headers.date : h.internalDate || new Date()).toISOString();
   const participants = uniqueAddresses([h.headers.from, ...h.headers.to, ...h.headers.cc]);
-  // A message is "mine" only when it sits in my Sent/Drafts: a From header can be spoofed.
-  const isMine = ['sent', 'drafts'].includes(h.folder.role) && mine.has(h.headers.from.email);
+  // A message is "mine" only when it sits in my Sent/Drafts (a From header can be spoofed), or
+  // when it is a copy of mail I sent (same Message-ID) that reached one of my other mailboxes.
+  const inSent = ['sent', 'drafts'].includes(h.folder.role);
+  const fromMe = mine.has(h.headers.from.email);
+  const ownCopy = !inSent && fromMe && isOwnSent(h.headers.messageId);
+  const isMine = (inSent && fromMe) || ownCopy;
+  if (ownCopy) flags.seen = 1;
   const category = categorize(h.headers, senderOverride(h.headers.from.email));
 
   const tx = db.transaction(() => {
@@ -187,10 +192,69 @@ export function upsertHeader(h: HeaderInsert): { id: number; isNew: boolean; thr
     );
     touchContacts(h.headers, isMine);
     recomputeThread(threadId);
+    // My Sent copy arrived after the copy in another of my inboxes: that one is mine too.
+    if (isMine && inSent) adoptOwnCopies(h.headers.messageId, h.headers.from.email);
     return { id, threadId };
   });
   const r = tx();
-  return { id: r.id, isNew: true, threadId: r.threadId };
+  return { id: r.id, isNew: true, threadId: r.threadId, ownCopy };
+}
+
+/** Remember the Message-ID of mail Postino is about to send (kept 6 months). */
+export function rememberSent(messageId: string): void {
+  if (!messageId) return;
+  db.prepare('INSERT OR IGNORE INTO sent_ids(message_id, created_at) VALUES (?, ?)').run(messageId, nowIso());
+  db.prepare('DELETE FROM sent_ids WHERE created_at < ?').run(new Date(Date.now() - 180 * 86_400_000).toISOString());
+}
+
+/** True when this Message-ID is mail I sent: Postino sent it, or a copy sits in one of my Sent/Drafts folders. */
+export function isOwnSent(messageId: string): boolean {
+  if (!messageId) return false;
+  if (db.prepare('SELECT 1 FROM sent_ids WHERE message_id = ?').get(messageId)) return true;
+  return !!db
+    .prepare(
+      `SELECT 1 FROM messages m JOIN folders f ON f.id = m.folder_id
+       WHERE m.account_id IN (SELECT id FROM accounts) AND m.message_id = ? AND m.mine = 1 AND f.role IN ('sent', 'drafts') LIMIT 1`,
+    )
+    .get(messageId);
+}
+
+/**
+ * Copies of mail I sent that sit in one of my other mailboxes as if received (e.g. sent from
+ * one of my addresses to another): mark them mine and read. With no arguments, fixes every
+ * such copy already stored (run once at start). Returns how many were fixed.
+ */
+export function adoptOwnCopies(messageId?: string, fromEmail?: string): number {
+  const mine = myAddresses();
+  const rows = (
+    messageId
+      ? db.prepare('SELECT id, thread_id, account_id, folder_id, from_email FROM messages WHERE account_id IN (SELECT id FROM accounts) AND message_id = ? AND mine = 0').all(messageId)
+      : db
+          .prepare(
+            `SELECT m.id, m.thread_id, m.account_id, m.folder_id, m.from_email FROM messages m
+             WHERE m.mine = 0 AND m.message_id != '' AND m.message_id IN (
+               SELECT s.message_id FROM messages s JOIN folders f ON f.id = s.folder_id
+               WHERE s.mine = 1 AND f.role IN ('sent', 'drafts') AND s.message_id != ''
+               UNION SELECT message_id FROM sent_ids)`,
+          )
+          .all()
+  ) as { id: number; thread_id: number; account_id: number; folder_id: number; from_email: string }[];
+  const own = rows.filter((r) => mine.has(r.from_email) && (!fromEmail || r.from_email === fromEmail));
+  if (!own.length) return 0;
+  const upd = db.prepare('UPDATE messages SET mine = 1, seen = 1 WHERE id = ?');
+  const threads = new Map<number, number>();
+  const folders = new Set<number>();
+  db.transaction(() => {
+    for (const r of own) {
+      upd.run(r.id);
+      threads.set(r.thread_id, r.account_id);
+      folders.add(r.folder_id);
+    }
+    for (const t of threads.keys()) recomputeThread(t);
+    for (const f of folders) refreshFolderCounts(f);
+  })();
+  for (const [t, acc] of threads) bus.publish({ type: 'thread.updated', threadId: String(t), accountId: String(acc) });
+  return own.length;
 }
 
 export function flagsFromSet(flags: Set<string>): { seen: number; flagged: number; answered: number; draft: number } {

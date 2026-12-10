@@ -698,7 +698,7 @@ export class AccountSync {
     const folder = db.prepare('SELECT * FROM folders WHERE id = ?').get(folderId) as FolderRow | undefined;
     if (!folder || !folder.present) return;
     const changedThreads = new Set<number>();
-    const newInbox: { id: number; threadId: number; from: Address; subject: string; category: string; uid: number; blocked: boolean }[] = [];
+    const newInbox: { id: number; threadId: number; from: Address; subject: string; category: string; uid: number; blocked: boolean; ownCopy: boolean }[] = [];
     const rescued: typeof newInbox = [];
 
     const open = <T,>(fn: (client: ImapFlow, mailbox: MailboxObject) => Promise<T>): Promise<T> =>
@@ -809,6 +809,17 @@ export class AccountSync {
           log.warn({ account: this.email, err: (err as Error).message }, 'blocked move failed');
         }
       }
+      // 3a. A copy of mail I sent (e.g. from one of my addresses to another) is not new mail:
+      // read on the server too, and no notification.
+      const own = newInbox.filter((m) => !m.blocked && m.ownCopy);
+      if (own.length) {
+        try {
+          await client.messageFlagsAdd(own.map((m) => m.uid), ['\\Seen'], { uid: true });
+        } catch (err) {
+          log.warn({ account: this.email, err: (err as Error).message }, 'could not mark own copies read');
+        }
+        for (const m of own) m.blocked = true;
+      }
       // 3b. Amazon Associates / Influencer program mail skips the inbox, except offers that only
       // count once you click to activate them (Ema's rule).
       // DMARC aggregate reports (machine reports about the domain's mail): straight to Trash.
@@ -864,7 +875,7 @@ export class AccountSync {
     if (newInbox.length) this.kickBodyLoop();
   }
 
-  private ingestHeader(folder: FolderRow, msg: FetchMessageObject): { id: number; isNew: boolean; threadId: number; from: Address; subject: string; category: string; blocked: boolean } | null {
+  private ingestHeader(folder: FolderRow, msg: FetchMessageObject): { id: number; isNew: boolean; threadId: number; from: Address; subject: string; category: string; blocked: boolean; ownCopy: boolean } | null {
     try {
       const extra = parseHeaderBlock(msg.headers);
       const headers = headersFromEnvelope(msg.envelope, extra);
@@ -882,7 +893,7 @@ export class AccountSync {
       });
       const row = db.prepare('SELECT category FROM messages WHERE id = ?').get(r.id) as { category: string } | undefined;
       const blocked = r.isNew && folder.role === 'inbox' && (isBlocked(headers.from.email) || ignoresUnsubscribe(headers.from.email));
-      return { id: r.id, isNew: r.isNew, threadId: r.threadId, from: headers.from, subject: headers.subject, category: row?.category || 'person', blocked };
+      return { id: r.id, isNew: r.isNew, threadId: r.threadId, from: headers.from, subject: headers.subject, category: row?.category || 'person', blocked, ownCopy: !!r.ownCopy };
     } catch (err) {
       log.warn({ account: this.email, uid: msg.uid, err: (err as Error).message }, 'ingest header failed');
       return null;

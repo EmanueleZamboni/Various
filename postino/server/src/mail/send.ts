@@ -5,6 +5,7 @@ import { db } from '../db.js';
 import { decrypt } from '../crypto.js';
 import type { AccountRow } from '../views.js';
 import { manager } from './manager.js';
+import { rememberSent } from './store.js';
 // (plain-text bodies are converted with textToMailHtml below)
 
 const escHtml = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] as string);
@@ -159,6 +160,8 @@ export async function sendMail(msg: Outgoing): Promise<{ messageId: string; raw:
   const compiled = composer.compile();
   const raw = await compiled.build();
   const messageId = (compiled.messageId() as string).replace(/^<|>$/g, '');
+  // Known before it leaves: a copy that lands in another of my mailboxes is then shown as sent, not received.
+  rememberSent(messageId);
   const transport = await smtpTransport(msg.account);
   try {
     await transport.sendMail({ envelope: { from: fromEmail, to: [...parseAddressList(msg.to), ...parseAddressList(msg.cc || ''), ...parseAddressList(msg.bcc || '')].map((a) => a.email) }, raw });

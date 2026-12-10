@@ -297,6 +297,11 @@ addColumn('accounts', 'auth_type', "TEXT NOT NULL DEFAULT 'password'");
 // Google Contacts: in your address book, and their photo.
 addColumn('contacts', 'in_google', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('contacts', 'photo_url', 'TEXT');
+// Message-IDs of mail Postino sent: a copy that reaches another of my mailboxes is recognised as mine.
+db.exec(`CREATE TABLE IF NOT EXISTS sent_ids (
+  message_id TEXT PRIMARY KEY,
+  created_at TEXT NOT NULL
+)`);
 db.exec(`CREATE TABLE IF NOT EXISTS rsvps (
   message_row INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
   response TEXT NOT NULL,

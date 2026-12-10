@@ -1,7 +1,7 @@
 import { db, getSetting, setSetting } from '../db.js';
 import { htmlToText, sanitizeEmailHtml } from './sanitize.js';
 import { looksLikeHtml, makeSnippet, splitQuoted } from './parse.js';
-import { recomputeThread } from './store.js';
+import { adoptOwnCopies, recomputeThread } from './store.js';
 
 /**
  * Mail stored before HTML code in the plain-text part was recognised: it showed as code in the
@@ -47,4 +47,15 @@ export function recountUnreadOnce(): number {
   for (const id of ids) recomputeThread(id);
   setSetting('migr.unreadAnyCopy', true);
   return ids.length;
+}
+
+/**
+ * Mail sent from one of my addresses to another showed in the receiving inbox as new mail from
+ * someone else. Once: mark those copies as mine and read.
+ */
+export function adoptOwnCopiesOnce(): number {
+  if (getSetting<boolean>('migr.ownCopies', false)) return 0;
+  const n = adoptOwnCopies();
+  setSetting('migr.ownCopies', true);
+  return n;
 }

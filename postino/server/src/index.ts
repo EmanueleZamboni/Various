@@ -30,7 +30,7 @@ import { registerWhatsAppRoutes, startWhatsApp } from './whatsapp.js';
 import { registerCallRoutes } from './calls.js';
 import { registerAiRoutes } from './ai.js';
 import { backfill, registerSmartRoutes } from './smart.js';
-import { fixHtmlInTextOnce, recountUnreadOnce } from './mail/repair.js';
+import { adoptOwnCopiesOnce, fixHtmlInTextOnce, recountUnreadOnce } from './mail/repair.js';
 import { registerTriageRoutes, startTriage } from './triage.js';
 import { manager } from './mail/manager.js';
 import { startPushBridge, vapidKeys } from './push.js';
@@ -234,6 +234,8 @@ async function main(): Promise<void> {
       if (r) log.info({ n: r }, 'unread conversations recounted');
       const n = fixHtmlInTextOnce();
       if (n) log.info({ n }, 'emails with HTML code as plain text repaired');
+      const own = adoptOwnCopiesOnce();
+      if (own) log.info({ n: own }, 'copies of my own sent mail no longer shown as received');
     } catch (err) {
       log.warn({ err: (err as Error).message }, 'html-in-text repair failed');
     }
